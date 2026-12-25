@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "Character": {
+      "title": "Character",
+      "description": "Server-authoritative player character state persisted on Ghost-Idle park, disconnect, rare drop, or shutdown",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "tx": {
+          "type": "integer",
+          "description": "Tile X coordinate (0..127)"
+        },
+        "ty": {
+          "type": "integer",
+          "description": "Tile Y coordinate (0..127)"
+        },
+        "hp": {
+          "type": "integer",
+          "description": "Current hit points"
+        },
+        "maxHp": {
+          "type": "integer",
+          "description": "Maximum hit points"
+        },
+        "sp": {
+          "type": "integer",
+          "description": "Current skill points"
+        },
+        "maxSp": {
+          "type": "integer",
+          "description": "Maximum skill points"
+        },
+        "level": {
+          "type": "integer",
+          "description": "Character level"
+        },
+        "exp": {
+          "type": "integer",
+          "description": "Accumulated experience points"
+        },
+        "invSlots": {
+          "type": "array",
+          "description": "Packed uint32 inventory entries ((itemId << 16) | qty)"
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Server timestamp in milliseconds"
+        }
+      },
+      "required": ["uid", "tx", "ty", "hp", "maxHp", "sp", "maxSp", "level", "exp", "invSlots", "updatedAtMs"]
+    }
+  },
+  "firestore": {
+    "/characters/{uid}": {
+      "schema": "Character",
+      "description": "Owner-readable, server-Admin-SDK-only-writable character state"
+    }
+  }
+}
