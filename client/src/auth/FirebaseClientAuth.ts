@@ -6,22 +6,46 @@ export interface AuthSession {
   refreshToken: () => Promise<string>;
 }
 
-interface FirebaseGlobalAuthUser {
+interface FirebaseConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  appId?: string;
+  [key: string]: unknown;
+}
+
+interface FirebaseUserLike {
   uid: string;
   displayName?: string | null;
+  isAnonymous?: boolean;
   getIdToken: (forceRefresh?: boolean) => Promise<string>;
 }
 
-interface FirebaseGlobalAuth {
-  signInWithPopup?: (provider: unknown) => Promise<{ user: FirebaseGlobalAuthUser }>;
-  signInAnonymously?: () => Promise<{ user: FirebaseGlobalAuthUser }>;
+interface FirebaseAuthLike {
+  signInWithPopup?: (provider: unknown) => Promise<{ user: FirebaseUserLike }>;
+  signInAnonymously?: () => Promise<{ user: FirebaseUserLike }>;
+}
+
+interface FirebaseAppModule {
+  initializeApp: (config: FirebaseConfig) => unknown;
+  getApps?: () => unknown[];
+}
+
+interface FirebaseAuthModule {
+  getAuth: (app?: unknown) => unknown;
+  GoogleAuthProvider: new () => unknown;
+  signInWithPopup: (auth: unknown, provider: unknown) => Promise<{ user: FirebaseUserLike }>;
+  signInAnonymously: (auth: unknown) => Promise<{ user: FirebaseUserLike }>;
 }
 
 interface FirebaseWindow extends Window {
-  __FIREBASE_CONFIG__?: Record<string, unknown>;
-  __FIREBASE_AUTH__?: FirebaseGlobalAuth;
+  __FIREBASE_CONFIG__?: FirebaseConfig;
+  __FIREBASE_AUTH__?: FirebaseAuthLike;
   __FIREBASE_GOOGLE_PROVIDER__?: unknown;
 }
+
+const FIREBASE_APP_ESM = 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
+const FIREBASE_AUTH_ESM = 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
 
 function randomHex(byteCount: number): string {
   const bytes = new Uint8Array(byteCount);
@@ -62,30 +86,104 @@ function hasAutoGuestParam(): boolean {
   return params.get('guest') === '1';
 }
 
-function hasFirebaseConfig(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const fw = window as FirebaseWindow;
-  return Boolean(fw.__FIREBASE_CONFIG__);
+function toAuthSession(user: FirebaseUserLike, token: string, fallbackName: string, isGuest: boolean): AuthSession {
+  const cleanFallback = fallbackName.trim().slice(0, 18);
+  const defaultName = cleanFallback.length > 0 ? cleanFallback : `Adventurer_${user.uid.slice(0, 4)}`;
+  return {
+    uid: user.uid,
+    displayName: user.displayName && user.displayName.trim().length > 0 ? user.displayName : defaultName,
+    idToken: token,
+    isGuest,
+    refreshToken: async () => user.getIdToken(true),
+  };
 }
 
-export async function signInWithGoogleOrFallback(): Promise<AuthSession> {
-  const fw = window as FirebaseWindow;
-  const auth = fw.__FIREBASE_AUTH__;
-  if (fw.__FIREBASE_CONFIG__ && auth && typeof auth.signInWithPopup === 'function') {
-    const result = await auth.signInWithPopup(fw.__FIREBASE_GOOGLE_PROVIDER__);
-    const user = result.user;
-    const token = await user.getIdToken(false);
-    return {
-      uid: user.uid,
-      displayName: user.displayName ?? `Adventurer_${user.uid.slice(0, 4)}`,
-      idToken: token,
-      isGuest: false,
-      refreshToken: async () => user.getIdToken(true),
-    };
+async function dynamicImportEsm(url: string): Promise<unknown> {
+  const importer = new Function('u', 'return import(u)') as (target: string) => Promise<unknown>;
+  return importer(url);
+}
+
+async function fetchFirebaseConfig(): Promise<FirebaseConfig | null> {
+  if (typeof window === 'undefined') {
+    return null;
   }
-  return createGuestSession();
+  const fw = window as FirebaseWindow;
+  if (fw.__FIREBASE_CONFIG__ && fw.__FIREBASE_CONFIG__.apiKey) {
+    return fw.__FIREBASE_CONFIG__;
+  }
+  if (typeof fetch !== 'function') {
+    return null;
+  }
+  try {
+    const res = await fetch('/firebase-applet-config.json', { cache: 'no-store' });
+    if (!res.ok) {
+      return null;
+    }
+    const cfg = (await res.json()) as FirebaseConfig;
+    if (cfg && typeof cfg.apiKey === 'string' && cfg.apiKey.length > 0) {
+      fw.__FIREBASE_CONFIG__ = cfg;
+      return cfg;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function ensureFirebaseAuth(): Promise<FirebaseAuthLike | null> {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const fw = window as FirebaseWindow;
+  if (fw.__FIREBASE_AUTH__) {
+    return fw.__FIREBASE_AUTH__;
+  }
+  const config = await fetchFirebaseConfig();
+  if (!config) {
+    return null;
+  }
+  try {
+    const appMod = (await dynamicImportEsm(FIREBASE_APP_ESM)) as FirebaseAppModule;
+    const authMod = (await dynamicImportEsm(FIREBASE_AUTH_ESM)) as FirebaseAuthModule;
+    const existing = typeof appMod.getApps === 'function' ? appMod.getApps() : [];
+    const app = existing.length > 0 ? existing[0] : appMod.initializeApp(config);
+    const authInstance = authMod.getAuth(app);
+    const provider = new authMod.GoogleAuthProvider();
+    const wrapped: FirebaseAuthLike = {
+      signInWithPopup: (p: unknown) => authMod.signInWithPopup(authInstance, p),
+      signInAnonymously: () => authMod.signInAnonymously(authInstance),
+    };
+    fw.__FIREBASE_AUTH__ = wrapped;
+    fw.__FIREBASE_GOOGLE_PROVIDER__ = provider;
+    return wrapped;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogleOrFallback(preferredName?: string): Promise<AuthSession> {
+  const fw = window as FirebaseWindow;
+  const auth = await ensureFirebaseAuth();
+  if (auth && typeof auth.signInWithPopup === 'function') {
+    const result = await auth.signInWithPopup(fw.__FIREBASE_GOOGLE_PROVIDER__);
+    const token = await result.user.getIdToken(false);
+    return toAuthSession(result.user, token, preferredName ?? '', false);
+  }
+  return createGuestSession(preferredName);
+}
+
+export async function signInAsGuestOrFallback(preferredName?: string): Promise<AuthSession> {
+  const auth = await ensureFirebaseAuth();
+  if (auth && typeof auth.signInAnonymously === 'function') {
+    try {
+      const result = await auth.signInAnonymously();
+      const token = await result.user.getIdToken(false);
+      return toAuthSession(result.user, token, preferredName ?? '', true);
+    } catch {
+      return createGuestSession(preferredName);
+    }
+  }
+  return createGuestSession(preferredName);
 }
 
 export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> {
@@ -105,7 +203,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
     const title = document.createElement('div');
     title.className = 'ro-titlebar';
     const titleText = document.createElement('span');
-    titleText.textContent = 'Login · Prontera Channel';
+    titleText.textContent = 'Login · Starfields Channel';
     title.appendChild(titleText);
 
     const body = document.createElement('div');
@@ -113,7 +211,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
 
     const logo = document.createElement('div');
     logo.className = 'ro-login-logo';
-    logo.textContent = 'PRONTERA ONLINE';
+    logo.textContent = 'STARFIELDS ONLINE';
 
     const subtitle = document.createElement('div');
     subtitle.className = 'ro-login-subtitle';
@@ -140,34 +238,55 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
     const googleBtn = document.createElement('button');
     googleBtn.type = 'button';
     googleBtn.className = 'ro-btn';
-    googleBtn.textContent = hasFirebaseConfig() ? 'Sign in with Google' : 'Google (Guest Fallback)';
+    googleBtn.textContent = 'Google (Guest Fallback)';
 
     const note = document.createElement('div');
     note.className = 'ro-login-note';
-    note.textContent = hasFirebaseConfig()
-      ? 'Google Sign-In enabled via Firebase Auth.'
-      : 'Firebase config not detected — Guest mode plays immediately.';
+    note.textContent = 'Checking Firebase Auth configuration...';
+
+    const setButtonsDisabled = (disabled: boolean): void => {
+      guestBtn.disabled = disabled;
+      googleBtn.disabled = disabled;
+    };
 
     const finish = (session: AuthSession): void => {
       overlay.remove();
       resolve(session);
     };
 
-    guestBtn.addEventListener('click', () => {
-      finish(createGuestSession(nameInput.value));
+    void fetchFirebaseConfig().then((cfg) => {
+      if (!overlay.isConnected) {
+        return;
+      }
+      if (cfg) {
+        googleBtn.textContent = 'Sign in with Google';
+        note.textContent = 'Google Sign-In & Anonymous Guest enabled via Firebase Auth.';
+      } else {
+        googleBtn.textContent = 'Google (Guest Fallback)';
+        note.textContent = 'Firebase config not detected — Guest mode plays immediately.';
+      }
     });
+
+    const handleGuest = (): void => {
+      setButtonsDisabled(true);
+      note.textContent = 'Entering as Guest...';
+      void signInAsGuestOrFallback(nameInput.value)
+        .then((session) => finish(session))
+        .catch(() => finish(createGuestSession(nameInput.value)));
+    };
+
+    guestBtn.addEventListener('click', handleGuest);
 
     nameInput.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
-        finish(createGuestSession(nameInput.value));
+        handleGuest();
       }
     });
 
     googleBtn.addEventListener('click', () => {
-      googleBtn.disabled = true;
-      guestBtn.disabled = true;
-      note.textContent = 'Connecting...';
-      void signInWithGoogleOrFallback()
+      setButtonsDisabled(true);
+      note.textContent = 'Connecting to Google Sign-In...';
+      void signInWithGoogleOrFallback(nameInput.value)
         .then((session) => finish(session))
         .catch(() => {
           note.textContent = 'Google sign-in unavailable; entering as Guest.';

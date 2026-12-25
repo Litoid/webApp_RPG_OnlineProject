@@ -10,7 +10,14 @@ import type { AssetManifest } from './AssetManifest.js';
 import { BillboardSprites } from './BillboardSprites.js';
 import { CombatVfxLayer } from './CombatVfxLayer.js';
 import { IsoProjection, type ScreenPoint, type TileCoord } from './IsoProjection.js';
-import { drawPronteraFountain, drawSafeZonePillars } from './SceneDiorama.js';
+import {
+  drawFieldTrees,
+  drawPronteraFountain,
+  drawSafeZonePillars,
+  drawTerrainTileDetails,
+  drawTownDecorations,
+} from './SceneDiorama.js';
+import { bindSceneInputs } from './SceneInput.js';
 import { WakeChannelingOverlay } from './WakeChannelingOverlay.js';
 
 export interface SceneTapEvent {
@@ -48,15 +55,11 @@ export class IsometricScene {
   private hitTestEntity: ((sx: number, sy: number) => ClientEntity | null) | null = null;
   private rafId = 0;
   private lastFrameMs = 0;
+  private animTimeMs = 0;
   private running = false;
-
-  private rightDragging = false;
-  private lastDragX = 0;
-  private readonly activePointers: Map<number, { x: number; y: number }> = new Map();
-  private pointerDownPos: { x: number; y: number } | null = null;
-  private pointerMoved = false;
-  private lastPinchDist = 0;
-  private lastTwoFingerX = 0;
+  private deathActive = false;
+  private deathElapsedMs = 0;
+  private smoothFrameMs = 16.6;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -86,7 +89,15 @@ export class IsometricScene {
     }
 
     this.resize();
-    this.bindEvents();
+    bindSceneInputs(this.canvas, this.proj, this.vfx, {
+      onResize: () => this.resize(),
+      hitTestEntity: (sx, sy) => (this.hitTestEntity ? this.hitTestEntity(sx, sy) : null),
+      onTap: (sx, sy, tile, entity) => {
+        if (this.onTap) {
+          this.onTap({ sx, sy, tile, entity });
+        }
+      },
+    });
   }
 
   setTapHandler(cb: (ev: SceneTapEvent) => void): void {
@@ -101,24 +112,77 @@ export class IsometricScene {
     this.proj.orbitYaw(deltaRad);
   }
 
+  setDeathMode(dead: boolean, elapsedMs: number): void {
+    this.deathActive = dead;
+    this.deathElapsedMs = Math.max(0, elapsedMs);
+    this.canvas.style.filter = dead ? 'grayscale(1) contrast(1.06) brightness(0.88)' : 'none';
+  }
+
+  startEntityCast(entityId: number, skillId: number, durationMs = 500): void {
+    this.vfx.startEntityCast(entityId, skillId, durationMs, this.animTimeMs);
+  }
+
+  spawnCombatEffect(
+    srcX: number,
+    srcY: number,
+    dstX: number,
+    dstY: number,
+    skillId: number,
+    hpDelta: number,
+    isCrit: boolean,
+    isHeal: boolean,
+    targetDied: boolean,
+  ): void {
+    this.vfx.spawnCombatEffect(
+      srcX,
+      srcY,
+      dstX,
+      dstY,
+      skillId,
+      hpDelta,
+      isCrit,
+      isHeal,
+      targetDied,
+      this.animTimeMs,
+    );
+  }
+
+  getFpsStats(): { fps: number; frameMs: number } {
+    const ms = Math.max(1, this.smoothFrameMs);
+    return {
+      fps: Math.min(120, Math.round(1000 / ms)),
+      frameMs: Math.round(ms * 10) / 10,
+    };
+  }
+
   start(): void {
     if (this.running) {
       return;
     }
     this.running = true;
     this.lastFrameMs = performance.now();
+    this.animTimeMs = this.lastFrameMs;
     const loop = (nowMs: number): void => {
       if (!this.running) {
         return;
       }
-      const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+      const rawDtMs = Math.min(100, Math.max(1, nowMs - this.lastFrameMs));
       this.lastFrameMs = nowMs;
+      this.smoothFrameMs = this.smoothFrameMs * 0.9 + rawDtMs * 0.1;
+
+      const timeScale = this.deathActive && this.deathElapsedMs < 1200 ? 0.25 : 1;
+      if (this.deathActive) {
+        this.deathElapsedMs += rawDtMs;
+      }
+      const dtSec = (rawDtMs / 1000) * timeScale;
+      this.animTimeMs += rawDtMs * timeScale;
+
       this.store.stepInterpolation(dtSec);
       const selfEnt = this.store.getEntityById(this.store.selfId);
       const followX = selfEnt ? selfEnt.renderX : this.store.selfTx;
       const followY = selfEnt ? selfEnt.renderY : this.store.selfTy;
       this.proj.followTarget(followX, followY, dtSec);
-      this.renderFrame(nowMs);
+      this.renderFrame(this.animTimeMs);
       this.rafId = requestAnimationFrame(loop);
     };
     this.rafId = requestAnimationFrame(loop);
@@ -158,8 +222,10 @@ export class IsometricScene {
     ctx.fillRect(0, 0, w, h);
 
     this.drawVisibleTerrain(ctx);
-    this.vfx.renderGroundLayer(ctx, this.proj, nowMs);
+    this.vfx.renderGroundLayer(ctx, this.proj, nowMs, this.store);
     drawSafeZonePillars(ctx, this.proj, this.pt, nowMs);
+    drawTownDecorations(ctx, this.proj, this.pt, nowMs);
+    drawFieldTrees(ctx, this.proj, this.pt, nowMs);
     drawPronteraFountain(ctx, this.proj, this.pt, nowMs);
 
     const selfEnt = this.store.getEntityById(this.store.selfId);
@@ -167,12 +233,13 @@ export class IsometricScene {
     const py = selfEnt ? selfEnt.renderY : this.store.selfTy;
     this.wakeOverlay.render(ctx, this.proj, px, py, nowMs);
     this.billboards.render(ctx, this.proj, this.store, nowMs);
-    this.vfx.renderOverlayLayer(ctx, this.proj, nowMs);
+    this.vfx.renderOverlayLayer(ctx, this.proj, nowMs, this.store);
     this.drawPollen(ctx, nowMs);
   }
 
   private drawVisibleTerrain(ctx: CanvasRenderingContext2D): void {
-    const radius = Math.min(26, Math.ceil(Math.max(this.proj.viewportW, this.proj.viewportH) / (this.proj.getTileScale() * 1.3)) + 3);
+    const scale = this.proj.getTileScale();
+    const radius = Math.min(26, Math.ceil(Math.max(this.proj.viewportW, this.proj.viewportH) / (scale * 1.3)) + 3);
     const minTx = Math.max(0, Math.floor(this.proj.camX) - radius);
     const maxTx = Math.min(MAP_SIZE - 1, Math.ceil(this.proj.camX) + radius);
     const minTy = Math.max(0, Math.floor(this.proj.camY) - radius);
@@ -198,10 +265,10 @@ export class IsometricScene {
 
         if (isSafe) {
           ctx.fillStyle = isCrossRoad
-            ? alt ? '#ebdcb9' : '#e2d0a8'
+            ? alt ? '#eddcb8' : '#e4d1a8'
             : alt ? '#dfd0b0' : '#d2bf9b';
         } else if (isCrossRoad) {
-          ctx.fillStyle = alt ? '#c9b07e' : '#bda270';
+          ctx.fillStyle = alt ? '#ccb280' : '#bfa370';
         } else {
           ctx.fillStyle = alt ? '#66b85c' : '#56a64d';
         }
@@ -213,6 +280,10 @@ export class IsometricScene {
         ctx.lineTo(d.x, d.y);
         ctx.closePath();
         ctx.fill();
+
+        const cx = (a.x + c.x) * 0.5;
+        const cy = (a.y + c.y) * 0.5;
+        drawTerrainTileDetails(ctx, cx, cy, tx, ty, isSafe, isCrossRoad, scale);
 
         const isEdge =
           tx === SAFE_ZONE_MIN || tx === SAFE_ZONE_MAX || ty === SAFE_ZONE_MIN || ty === SAFE_ZONE_MAX;
@@ -242,100 +313,5 @@ export class IsometricScene {
       }
     }
     ctx.restore();
-  }
-
-  private bindEvents(): void {
-    window.addEventListener('resize', () => this.resize());
-    this.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
-
-    this.canvas.addEventListener('wheel', (ev) => {
-      ev.preventDefault();
-      this.proj.zoomBy(ev.deltaY > 0 ? 0.92 : 1.09);
-    }, { passive: false });
-
-    this.canvas.addEventListener('pointerdown', (ev) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = ev.clientX - rect.left;
-      const sy = ev.clientY - rect.top;
-      if (ev.button === 2) {
-        this.rightDragging = true;
-        this.lastDragX = sx;
-        return;
-      }
-      this.canvas.setPointerCapture(ev.pointerId);
-      this.activePointers.set(ev.pointerId, { x: sx, y: sy });
-      if (this.activePointers.size === 1) {
-        this.pointerDownPos = { x: sx, y: sy };
-        this.pointerMoved = false;
-      } else if (this.activePointers.size === 2) {
-        this.pointerMoved = true;
-        const pts = Array.from(this.activePointers.values());
-        this.lastPinchDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-        this.lastTwoFingerX = (pts[0]!.x + pts[1]!.x) * 0.5;
-      }
-    });
-
-    this.canvas.addEventListener('pointermove', (ev) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = ev.clientX - rect.left;
-      const sy = ev.clientY - rect.top;
-
-      if (this.rightDragging) {
-        this.proj.orbitYaw((sx - this.lastDragX) * 0.008);
-        this.lastDragX = sx;
-        return;
-      }
-
-      if (this.activePointers.has(ev.pointerId)) {
-        this.activePointers.set(ev.pointerId, { x: sx, y: sy });
-        if (this.activePointers.size === 2) {
-          const pts = Array.from(this.activePointers.values());
-          const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
-          const midX = (pts[0]!.x + pts[1]!.x) * 0.5;
-          if (this.lastPinchDist > 8) {
-            this.proj.zoomBy(dist / this.lastPinchDist);
-          }
-          this.proj.orbitYaw((midX - this.lastTwoFingerX) * 0.008);
-          this.lastPinchDist = dist;
-          this.lastTwoFingerX = midX;
-          return;
-        }
-        if (this.pointerDownPos && Math.hypot(sx - this.pointerDownPos.x, sy - this.pointerDownPos.y) > 8) {
-          this.pointerMoved = true;
-        }
-      }
-
-      const hovered = this.proj.screenToTile(sx, sy);
-      if (hovered) {
-        this.vfx.setHoverTile(hovered.tx, hovered.ty);
-      } else {
-        this.vfx.setHoverTile(-1, -1);
-      }
-    });
-
-    const endPointer = (ev: PointerEvent): void => {
-      if (ev.button === 2) {
-        this.rightDragging = false;
-        return;
-      }
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = ev.clientX - rect.left;
-      const sy = ev.clientY - rect.top;
-      const wasSingleTap = this.activePointers.size === 1 && !this.pointerMoved;
-      this.activePointers.delete(ev.pointerId);
-      if (wasSingleTap && this.onTap) {
-        const tile = this.proj.screenToClampedTile(sx, sy);
-        const entity = this.hitTestEntity ? this.hitTestEntity(sx, sy) : null;
-        this.onTap({ sx, sy, tile, entity });
-      }
-      if (this.activePointers.size === 0) {
-        this.pointerDownPos = null;
-        this.pointerMoved = false;
-        this.lastPinchDist = 0;
-      }
-    };
-
-    this.canvas.addEventListener('pointerup', endPointer);
-    this.canvas.addEventListener('pointercancel', endPointer);
   }
 }

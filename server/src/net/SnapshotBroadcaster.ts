@@ -76,7 +76,7 @@ export class SnapshotBroadcaster {
     this.slotVisiblePrevCount[slotIndex] = 0;
   }
 
-  rebuildSpatialGrid(): void {
+  rebuildSpatialGrid(currentTick: number = 0): void {
     this.spatialGrid.clear();
     for (let i = 0; i < this.players.capacity; i++) {
       if ((this.players.active[i] ?? 0) === 1 && (this.players.state[i] ?? 0) === SESSION_STATE.ACTIVE) {
@@ -88,7 +88,12 @@ export class SnapshotBroadcaster {
       }
     }
     for (let i = 0; i < this.monsters.capacity; i++) {
-      if ((this.monsters.active[i] ?? 0) === 1 && (this.monsters.alive[i] ?? 0) === 1) {
+      if ((this.monsters.active[i] ?? 0) === 0) {
+        continue;
+      }
+      const isAlive = (this.monsters.alive[i] ?? 0) === 1;
+      const animUntil = this.monsters.deathAnimUntilTick[i] ?? 0;
+      if (isAlive || (animUntil > 0 && currentTick < animUntil)) {
         this.spatialGrid.insert(
           (HANDLE_KIND_MONSTER << HANDLE_KIND_SHIFT) | i,
           this.monsters.tx[i] ?? 0,
@@ -126,7 +131,7 @@ export class SnapshotBroadcaster {
   }
 
   broadcastTickSnapshots(currentTick: number): void {
-    this.rebuildSpatialGrid();
+    this.rebuildSpatialGrid(currentTick);
     for (let slot = 0; slot < this.players.capacity; slot++) {
       if ((this.players.active[slot] ?? 0) === 0 || (this.players.state[slot] ?? 0) !== SESSION_STATE.ACTIVE) {
         continue;

@@ -2,9 +2,9 @@ import http from 'node:http';
 import type { IGhostServerParkCoordinator } from '@rpg/shared';
 import { FirebaseTokenVerifier } from '../auth/FirebaseTokenVerifier.js';
 import { loadServerConfig, type ServerConfig } from '../config/ServerConfig.js';
+import { createDefaultPersistenceStore } from '../persistence/FirestoreRestStore.js';
 import {
   FirestoreWriteCoalescer,
-  InMemoryPersistenceStore,
   type ICharacterPersistenceStore,
 } from '../persistence/FirestoreWriteCoalescer.js';
 import { DropPool } from '../world/DropPool.js';
@@ -56,16 +56,26 @@ export function createWorldRuntime(
   const drops = new DropPool();
   const spatialGrid = new SpatialHashGrid();
   const persistence = new FirestoreWriteCoalescer(
-    overrides?.persistenceStore ?? new InMemoryPersistenceStore(),
+    overrides?.persistenceStore ?? createDefaultPersistenceStore(),
     config.maxActivePlayers,
   );
   const tokenVerifier = new FirebaseTokenVerifier(config.allowMockAuth);
 
   let gatewayRef: WsGateway | null = null;
   const tickLoop = new TickLoop((tickNumber) => {
-    players.stepMovementAndRegen(tickNumber, (slot) => persistence.markDirty(slot));
+    players.stepMovementAndRegen(
+      tickNumber,
+      (slot) => persistence.markDirty(slot),
+      (slot) => gatewayRef?.sendVitalsSyncForSlot(slot),
+      (slot) => monsters.clearAggroForPlayer(slot),
+    );
+    gatewayRef?.stepActiveCasts(tickNumber);
     monsters.stepMonsters(tickNumber, players, (srcId, dstId, hpDelta, newHp, flags) => {
       gatewayRef?.broadcastCombatEvent(srcId, dstId, 0, hpDelta, newHp, flags);
+      const dstSlot = players.findSlotByEntityId(dstId);
+      if (dstSlot >= 0) {
+        gatewayRef?.sendVitalsSyncForSlot(dstSlot);
+      }
     });
     drops.stepDrops(tickNumber);
     gatewayRef?.broadcastTickSnapshots(tickNumber);

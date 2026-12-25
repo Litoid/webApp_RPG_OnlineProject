@@ -8,6 +8,7 @@ import {
   decodeC2SPickupDrop,
   decodeC2SPing,
   decodeC2SRenewAuth,
+  decodeC2SRespawn,
   decodeC2SUseSkill,
   isRareItem,
   peekOpcode,
@@ -29,6 +30,7 @@ import { PacketSender } from './PacketSender.js';
 import type { Rfc6455Server, WsConnection } from './Rfc6455Server.js';
 import { SessionRegistry } from './SessionRegistry.js';
 import { SnapshotBroadcaster } from './SnapshotBroadcaster.js';
+import { WsCombatHandler } from './WsCombatHandler.js';
 
 const TX_SCRATCH_BYTES = 8192;
 
@@ -48,26 +50,26 @@ export class WsGateway {
   private readonly wsServer: Rfc6455Server;
   private readonly tokenVerifier: ITokenVerifier;
   private readonly players: PlayerPool;
+  private readonly monsters: MonsterPool;
   private readonly drops: DropPool;
   private readonly persistence: FirestoreWriteCoalescer;
   private readonly ghostCoordinator: IGhostServerParkCoordinator;
   private readonly getCurrentTick: () => number;
-  private readonly combat: CombatSystem;
   private readonly sessions: SessionRegistry;
   private readonly sender: PacketSender;
   private readonly snapshots: SnapshotBroadcaster;
-  private readonly combatCallbacks: CombatCallbacks;
+  private readonly combatHandler: WsCombatHandler;
   private readonly slotAccess: IGhostServerSlotAccess;
 
   constructor(opts: WsGatewayOptions) {
     this.wsServer = opts.wsServer;
     this.tokenVerifier = opts.tokenVerifier;
     this.players = opts.players;
+    this.monsters = opts.monsters;
     this.drops = opts.drops;
     this.persistence = opts.persistence;
     this.ghostCoordinator = opts.ghostCoordinator;
     this.getCurrentTick = opts.getCurrentTick;
-    this.combat = new CombatSystem(opts.players, opts.monsters, opts.drops);
     this.sessions = new SessionRegistry(opts.players.capacity);
     const txBuf = new Uint8Array(TX_SCRATCH_BYTES);
     this.sender = new PacketSender(opts.players, this.sessions, txBuf);
@@ -80,7 +82,8 @@ export class WsGateway {
       txBuf,
     );
 
-    this.combatCallbacks = {
+    const combat = new CombatSystem(opts.players, opts.monsters, opts.drops);
+    const combatCallbacks: CombatCallbacks = {
       emitSkillResult: (casterSlot, status, slotId, skillId, casterId, targetId, tx, ty, readyAtTick) => {
         this.sender.sendSkillResult(casterSlot, status, slotId, skillId, casterId, targetId, tx, ty, readyAtTick);
       },
@@ -92,6 +95,7 @@ export class WsGateway {
         this.persistence.markDirty(slotIndex);
       },
     };
+    this.combatHandler = new WsCombatHandler(opts.players, opts.monsters, combat, this.sender, combatCallbacks);
 
     this.slotAccess = {
       getSlotState: (slotIndex: number): SessionStateCode => this.players.getState(slotIndex),
@@ -117,6 +121,7 @@ export class WsGateway {
         if (sock !== null && sock.isOpen()) {
           sock.close(WS_CLOSE_CODE.GHOST_IDLE_PARKED, 'GHOST_IDLE_PARKED');
         }
+        this.monsters.clearAggroForPlayer(slotIndex);
         this.sessions.unbindSlot(slotIndex);
         this.players.releaseSlot(slotIndex);
         this.snapshots.clearSlotVisibility(slotIndex);
@@ -128,6 +133,14 @@ export class WsGateway {
 
   getSessions(): SessionRegistry {
     return this.sessions;
+  }
+
+  stepActiveCasts(currentTick: number): void {
+    this.combatHandler.stepActiveCasts(currentTick);
+  }
+
+  sendVitalsSyncForSlot(slotIndex: number): void {
+    this.sender.sendVitalsSyncForSlot(slotIndex);
   }
 
   broadcastTickSnapshots(currentTick: number): void {
@@ -159,12 +172,10 @@ export class WsGateway {
     });
     conn.onClose(() => {
       const slotIndex = this.sessions.getSlotBySocketId(conn.id);
-      if (slotIndex < 0) {
+      if (slotIndex < 0 || !this.sessions.unbindIfCurrentSocket(slotIndex, conn.id)) {
         return;
       }
-      if (!this.sessions.unbindIfCurrentSocket(slotIndex, conn.id)) {
-        return;
-      }
+      this.monsters.clearAggroForPlayer(slotIndex);
       if ((this.players.active[slotIndex] ?? 0) === 1) {
         void this.flushAndReleaseSlot(slotIndex);
       }
@@ -216,16 +227,13 @@ export class WsGateway {
     if (opcode === C2S_OP.USE_SKILL) {
       const pkt = decodeC2SUseSkill(data);
       if (pkt !== null) {
-        this.combat.executeSkill(
-          slotIndex,
-          pkt.slotId,
-          pkt.skillId,
-          pkt.targetEntityId,
-          pkt.tx,
-          pkt.ty,
-          tick,
-          this.combatCallbacks,
-        );
+        this.combatHandler.handleUseSkill(slotIndex, pkt.slotId, pkt.skillId, pkt.targetEntityId, pkt.tx, pkt.ty, tick);
+      }
+      return;
+    }
+    if (opcode === C2S_OP.RESPAWN) {
+      if (decodeC2SRespawn(data) !== null) {
+        this.combatHandler.handleRespawn(slotIndex, tick);
       }
       return;
     }
@@ -264,6 +272,7 @@ export class WsGateway {
     if (existingSlot >= 0) {
       const oldSocket = this.sessions.getSocketBySlot(existingSlot);
       await this.flushSlot(existingSlot);
+      this.monsters.clearAggroForPlayer(existingSlot);
       this.sessions.unbindSlot(existingSlot);
       this.players.releaseSlot(existingSlot);
       this.snapshots.clearSlotVisibility(existingSlot);
@@ -317,9 +326,10 @@ export class WsGateway {
       slotMask: 0x07,
     });
 
-    this.snapshots.rebuildSpatialGrid();
+    this.snapshots.rebuildSpatialGrid(tick);
     this.snapshots.sendFullSnapshot(slotIndex, tick);
     this.sender.sendInventorySync(slotIndex);
+    this.sender.sendVitalsSyncForSlot(slotIndex);
   }
 
   private async handleRenewAuth(
@@ -381,6 +391,7 @@ export class WsGateway {
 
   private async flushAndReleaseSlot(slotIndex: number): Promise<void> {
     await this.flushSlot(slotIndex);
+    this.monsters.clearAggroForPlayer(slotIndex);
     this.players.releaseSlot(slotIndex);
     this.snapshots.clearSlotVisibility(slotIndex);
   }

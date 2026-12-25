@@ -1,4 +1,26 @@
-import { WS_CLOSE_CODE, type S2CCombatEventPacket, type S2CGhostParkAckPacket, type S2CGhostParkDeferredPacket, type S2CInventorySyncPacket, type S2CPongPacket, type S2CRenewAckPacket, type S2CSkillResultPacket, type S2CSnapshotDeltaPacket, type S2CSnapshotFullPacket, type S2CWelcomePacket } from '@rpg/shared';
+import {
+  WS_CLOSE_CODE,
+  type S2CCombatEventPacket,
+  type S2CGhostParkAckPacket,
+  type S2CGhostParkDeferredPacket,
+  type S2CInventorySyncPacket,
+  type S2CPongPacket,
+  type S2CRenewAckPacket,
+  type S2CSkillResultPacket,
+  type S2CSnapshotDeltaPacket,
+  type S2CSnapshotFullPacket,
+  type S2CVitalsSyncPacket,
+  type S2CWelcomePacket,
+} from '@rpg/shared';
+
+export type NetStability = 'IDLE' | 'GOOD' | 'FAIR' | 'POOR' | 'OFFLINE';
+
+export interface NetTelemetry {
+  pingMs: number;
+  packetsPerSec: number;
+  bytesPerSec: number;
+  stability: NetStability;
+}
 
 export interface WebSocketLike {
   binaryType: string;
@@ -27,6 +49,7 @@ export interface WsTransportHandlers {
   onSkillResult?: (pkt: S2CSkillResultPacket) => void;
   onCombatEvent?: (pkt: S2CCombatEventPacket) => void;
   onInventorySync?: (pkt: S2CInventorySyncPacket) => void;
+  onVitalsSync?: (pkt: S2CVitalsSyncPacket) => void;
   onGhostParkDeferred?: (pkt: S2CGhostParkDeferredPacket) => void;
   onGhostParkAck?: (pkt: S2CGhostParkAckPacket) => void;
   onPong?: (pkt: S2CPongPacket) => void;
@@ -41,6 +64,7 @@ export interface WsTransportOptions {
   WebSocketCtor?: WebSocketCtor;
   timers?: TimerApi;
   renewIntervalMs?: number;
+  pingIntervalMs?: number;
 }
 
 export const DEFAULT_WS_TIMERS: TimerApi = {

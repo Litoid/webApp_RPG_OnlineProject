@@ -123,3 +123,12 @@ export interface S2CPongPacket {
   clientTimeLowMs: number;
   serverTick: number;
 }
+
+export interface S2CVitalsSyncPacket {
+  hp: number;
+  maxHp: number;
+  sp: number;
+  maxSp: number;
+  level: number;
+  exp: number;
+}
