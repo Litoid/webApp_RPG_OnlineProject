@@ -1,0 +1,201 @@
+import {
+  SESSION_STATE,
+  encodeS2CSnapshotDelta,
+  encodeS2CSnapshotFull,
+  type EntityRecord,
+} from '@rpg/shared';
+import type { DropPool } from '../world/DropPool.js';
+import type { MonsterPool } from '../world/MonsterPool.js';
+import type { PlayerPool } from '../world/PlayerPool.js';
+import type { SpatialHashGrid } from '../world/SpatialHashGrid.js';
+import type { SessionRegistry } from './SessionRegistry.js';
+
+const HANDLE_KIND_PLAYER = 1;
+const HANDLE_KIND_MONSTER = 2;
+const HANDLE_KIND_DROP = 3;
+const HANDLE_KIND_SHIFT = 16;
+const HANDLE_INDEX_MASK = 0xffff;
+const MAX_AOI_RESULTS = 256;
+
+export class SnapshotBroadcaster {
+  private readonly players: PlayerPool;
+  private readonly monsters: MonsterPool;
+  private readonly drops: DropPool;
+  private readonly spatialGrid: SpatialHashGrid;
+  private readonly sessions: SessionRegistry;
+  private readonly txBuf: Uint8Array;
+  private readonly queryHandles: Int32Array;
+  private readonly slotVisiblePrev: Uint16Array[];
+  private readonly slotVisiblePrevCount: Uint16Array;
+  private readonly slotVisibleNext: Uint16Array;
+  private readonly recordPool: EntityRecord[];
+  private readonly upsertScratch: EntityRecord[];
+  private readonly removeScratch: number[];
+
+  constructor(
+    players: PlayerPool,
+    monsters: MonsterPool,
+    drops: DropPool,
+    spatialGrid: SpatialHashGrid,
+    sessions: SessionRegistry,
+    txBuf: Uint8Array,
+  ) {
+    this.players = players;
+    this.monsters = monsters;
+    this.drops = drops;
+    this.spatialGrid = spatialGrid;
+    this.sessions = sessions;
+    this.txBuf = txBuf;
+    this.queryHandles = new Int32Array(MAX_AOI_RESULTS);
+    this.slotVisiblePrev = new Array<Uint16Array>(players.capacity);
+    this.slotVisiblePrevCount = new Uint16Array(players.capacity);
+    this.slotVisibleNext = new Uint16Array(MAX_AOI_RESULTS);
+    this.recordPool = new Array<EntityRecord>(MAX_AOI_RESULTS);
+    this.upsertScratch = [];
+    this.removeScratch = [];
+
+    for (let i = 0; i < players.capacity; i++) {
+      this.slotVisiblePrev[i] = new Uint16Array(MAX_AOI_RESULTS);
+    }
+    for (let i = 0; i < MAX_AOI_RESULTS; i++) {
+      this.recordPool[i] = {
+        entityId: 0,
+        kind: 0,
+        archetypeOrItemId: 0,
+        tx: 0,
+        ty: 0,
+        facingAndFlags: 0,
+        animState: 0,
+        hpOrQty: 0,
+        maxHpOrLockTicks: 0,
+      };
+    }
+  }
+
+  clearSlotVisibility(slotIndex: number): void {
+    this.slotVisiblePrevCount[slotIndex] = 0;
+  }
+
+  rebuildSpatialGrid(): void {
+    this.spatialGrid.clear();
+    for (let i = 0; i < this.players.capacity; i++) {
+      if ((this.players.active[i] ?? 0) === 1 && (this.players.state[i] ?? 0) === SESSION_STATE.ACTIVE) {
+        this.spatialGrid.insert(
+          (HANDLE_KIND_PLAYER << HANDLE_KIND_SHIFT) | i,
+          this.players.tx[i] ?? 0,
+          this.players.ty[i] ?? 0,
+        );
+      }
+    }
+    for (let i = 0; i < this.monsters.capacity; i++) {
+      if ((this.monsters.active[i] ?? 0) === 1 && (this.monsters.alive[i] ?? 0) === 1) {
+        this.spatialGrid.insert(
+          (HANDLE_KIND_MONSTER << HANDLE_KIND_SHIFT) | i,
+          this.monsters.tx[i] ?? 0,
+          this.monsters.ty[i] ?? 0,
+        );
+      }
+    }
+    for (let i = 0; i < this.drops.capacity; i++) {
+      if ((this.drops.active[i] ?? 0) === 1) {
+        this.spatialGrid.insert(
+          (HANDLE_KIND_DROP << HANDLE_KIND_SHIFT) | i,
+          this.drops.tx[i] ?? 0,
+          this.drops.ty[i] ?? 0,
+        );
+      }
+    }
+  }
+
+  sendFullSnapshot(slotIndex: number, tick: number): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) {
+      return;
+    }
+    const viewerId = this.players.entityId[slotIndex] ?? 0;
+    const count = this.queryAndFillRecords(slotIndex, viewerId, tick);
+    const prevIds = this.slotVisiblePrev[slotIndex];
+    if (prevIds !== undefined) {
+      for (let i = 0; i < count; i++) {
+        prevIds[i] = this.slotVisibleNext[i] ?? 0;
+      }
+    }
+    this.slotVisiblePrevCount[slotIndex] = count;
+    const len = encodeS2CSnapshotFull(this.txBuf, tick, this.upsertScratch, this.upsertScratch.length);
+    sock.sendBinary(this.txBuf.subarray(0, len));
+  }
+
+  broadcastTickSnapshots(currentTick: number): void {
+    this.rebuildSpatialGrid();
+    for (let slot = 0; slot < this.players.capacity; slot++) {
+      if ((this.players.active[slot] ?? 0) === 0 || (this.players.state[slot] ?? 0) !== SESSION_STATE.ACTIVE) {
+        continue;
+      }
+      const sock = this.sessions.getSocketBySlot(slot);
+      if (sock === null || !sock.isOpen()) {
+        continue;
+      }
+      const viewerId = this.players.entityId[slot] ?? 0;
+      const count = this.queryAndFillRecords(slot, viewerId, currentTick);
+      const prevIds = this.slotVisiblePrev[slot];
+      const prevCount = this.slotVisiblePrevCount[slot] ?? 0;
+      this.removeScratch.length = 0;
+      if (prevIds !== undefined) {
+        for (let p = 0; p < prevCount; p++) {
+          const id = prevIds[p] ?? 0;
+          let stillVisible = false;
+          for (let n = 0; n < count; n++) {
+            if ((this.slotVisibleNext[n] ?? 0) === id) {
+              stillVisible = true;
+              break;
+            }
+          }
+          if (!stillVisible) {
+            this.removeScratch.push(id);
+          }
+        }
+        for (let n = 0; n < count; n++) {
+          prevIds[n] = this.slotVisibleNext[n] ?? 0;
+        }
+      }
+      this.slotVisiblePrevCount[slot] = count;
+      const len = encodeS2CSnapshotDelta(
+        this.txBuf,
+        currentTick,
+        this.upsertScratch,
+        this.removeScratch,
+        this.upsertScratch.length,
+        this.removeScratch.length,
+      );
+      sock.sendBinary(this.txBuf.subarray(0, len));
+    }
+  }
+
+  private queryAndFillRecords(slotIndex: number, viewerId: number, currentTick: number): number {
+    const count = this.spatialGrid.query3x3(
+      this.players.tx[slotIndex] ?? 0,
+      this.players.ty[slotIndex] ?? 0,
+      this.queryHandles,
+    );
+    this.upsertScratch.length = 0;
+    for (let i = 0; i < count; i++) {
+      const handle = this.queryHandles[i] ?? 0;
+      const kind = handle >>> HANDLE_KIND_SHIFT;
+      const idx = handle & HANDLE_INDEX_MASK;
+      const rec = this.recordPool[i];
+      if (rec === undefined) {
+        continue;
+      }
+      if (kind === HANDLE_KIND_PLAYER) {
+        this.players.fillEntityRecord(idx, currentTick, rec);
+      } else if (kind === HANDLE_KIND_MONSTER) {
+        this.monsters.fillEntityRecord(idx, rec);
+      } else {
+        this.drops.fillEntityRecord(idx, viewerId, currentTick, rec);
+      }
+      this.slotVisibleNext[i] = rec.entityId;
+      this.upsertScratch.push(rec);
+    }
+    return count;
+  }
+}
