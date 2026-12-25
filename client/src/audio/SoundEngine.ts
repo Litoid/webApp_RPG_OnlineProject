@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/audio/SoundEngine.ts
 const PRONTERA_NOTES: readonly number[] = [
   523.25, 659.25, 783.99, 659.25,
   587.33, 698.46, 880.0, 698.46,
@@ -18,6 +19,7 @@ export class SoundEngine {
   private bgmGain: GainNode | null = null;
   private bgmTimer: number | null = null;
   private muted = false;
+  private volume = 0.35;
   private inSafeZone = true;
   private noteStep = 0;
 
@@ -44,7 +46,7 @@ export class SoundEngine {
       }
       this.ctx = new AudioCtor();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.35;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
       this.masterGain.connect(this.ctx.destination);
 
       this.bgmGain = this.ctx.createGain();
@@ -57,10 +59,21 @@ export class SoundEngine {
     }
   }
 
+  setVolume(level: number): void {
+    this.volume = Math.max(0, Math.min(1, level));
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.35, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
     }
   }
 
@@ -131,18 +144,15 @@ export class SoundEngine {
     osc.stop(now + durationSec + 0.02);
   }
 
+  // ===== PHASE 2 SFX =====
   playStep(): void {
     this.playTone(180, 120, 0.045, 'triangle', 0.06);
   }
 
   playCastStart(skillId: number): void {
-    if (skillId === 2) {
-      this.playTone(523.25, 783.99, 0.22, 'sine', 0.14);
-    } else if (skillId === 3) {
-      this.playTone(220, 440, 0.24, 'sawtooth', 0.1);
-    } else {
-      this.playTone(440, 880, 0.2, 'triangle', 0.14);
-    }
+    if (skillId === 2) this.playTone(523.25, 783.99, 0.22, 'sine', 0.14);
+    else if (skillId === 3) this.playTone(220, 440, 0.24, 'sawtooth', 0.1);
+    else this.playTone(440, 880, 0.2, 'triangle', 0.14);
   }
 
   playSkillHit(skillId: number, isCrit: boolean): void {
@@ -200,5 +210,35 @@ export class SoundEngine {
 
   playBlocked(): void {
     this.playTone(190, 140, 0.12, 'square', 0.1);
+  }
+
+  // ===== PHASE 3 SFX =====
+  playLaserBolt(): void {
+    this.playTone(1240, 280, 0.11, 'sawtooth', 0.11);
+  }
+
+  playMeleeSlash(): void {
+    this.playTone(360, 95, 0.09, 'triangle', 0.14);
+  }
+
+  playEquipClink(): void {
+    this.playTone(980, 1480, 0.07, 'sine', 0.12, 0);
+    this.playTone(1320, 1760, 0.09, 'triangle', 0.1, 0.05);
+  }
+
+  playChestOpen(): void {
+    this.playTone(440, 554.37, 0.12, 'triangle', 0.15, 0);
+    this.playTone(659.25, 880, 0.18, 'triangle', 0.16, 0.09);
+    this.playTone(1174.66, 1567.98, 0.26, 'sine', 0.14, 0.18);
+  }
+
+  playWarpDash(): void {
+    this.playTone(620, 180, 0.14, 'sine', 0.13);
+    this.playTone(900, 1400, 0.1, 'triangle', 0.08, 0.02);
+  }
+
+  playNpcChime(): void {
+    this.playTone(659.25, 659.25, 0.09, 'sine', 0.12, 0);
+    this.playTone(987.77, 987.77, 0.16, 'sine', 0.12, 0.08);
   }
 }

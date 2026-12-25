@@ -1,69 +1,67 @@
-import {
-  ENTITY_KIND,
-  MAP_SIZE,
-  SAFE_ZONE_MAX,
-  SAFE_ZONE_MIN,
-  SESSION_STATE,
-  SKILL_SLOTS,
-  isInSafeZone,
-  remainingCooldownTicks,
-  type SessionStateCode,
-  type SkillSlotId,
-} from '@rpg/shared';
+// made by alienGraphs | client/src/ui/HudController.ts
+import type { SessionStateCode, SkillSlotId } from '@rpg/shared';
 import type { SkillHotkeyBar } from '../input/SkillHotkeyBar.js';
 import type { WorldStateStore } from '../net/WorldStateStore.js';
 import type { NetTelemetry } from '../net/WsTransportTypes.js';
 import type { AssetManifest } from '../render/AssetManifest.js';
 import { DeathModal } from './DeathModal.js';
-import { createAudioMutedIcon, createAudioOnIcon, createFallbackItemIcon } from './HudIcons.js';
-import {
-  BAG_ITEM_NAMES,
-  BAG_SLOT_ITEMS,
-  buildBasicInfoWindow,
-  buildInventoryWindow,
-  buildLogWindow,
-  buildMinimapWindow,
-  buildSkillAreaWindow,
-  type BagRefs,
-  type BasicInfoRefs,
-  type LogRefs,
-  type MinimapRefs,
-  type SkillAreaRefs,
-} from './HudWindows.js';
+import { HudHotbar } from './HudHotbar.js';
+import { HudMinimap } from './HudMinimap.js';
+import { HudTopLeft, type PortraitMood, type SparkArtProvider } from './HudTopLeft.js';
+import { buildLogWindow, type LogRefs } from './HudWindows.js';
+import { InventoryWindow } from './InventoryWindow.js';
+import { SocialAndModals } from './SocialAndModals.js';
+import { SpellbookWindow } from './SpellbookWindow.js';
+import { StatsWindow } from './StatsWindow.js';
+
+export type { PortraitMood, SparkArtProvider };
 
 export interface HudCallbacks {
   onTriggerSkill: (slotId: SkillSlotId) => void;
   onTestGhostIdle: () => void;
   onToggleMute: () => boolean | void;
   onRequestRespawn: () => void;
+  onTriggerDash?: () => void;
+  onTriggerSpellSlot?: (hotbarSlot: number, spellId: number) => void;
+  onUseItem?: (invSlot: number, action: number) => void;
+  onUsePotion?: (itemId: number) => void;
+  onAllocStats?: (dStr: number, dAgi: number, dVit: number, dInt: number, dDex: number, dLuk: number) => void;
+  onSpellbookOp?: (subOp: number, spellId: number, hotbarSlot: number) => void;
+  onInteract?: (targetEntityId: number) => void;
+  onWarpSelect?: (mapId: number) => void;
+  onSetSavePoint?: () => void;
+  onSendChatEmote?: (emoteId: number, text: string) => void;
+  onSetVolume?: (vol: number) => void;
 }
 
+// ===== HUD CONTROLLER (SPARK COORDINATOR) =====
 export class HudController {
   private readonly store: WorldStateStore;
-  private readonly assets: AssetManifest;
   private readonly hotkeys: SkillHotkeyBar;
   private readonly callbacks: HudCallbacks;
   private readonly deathModal: DeathModal;
 
-  private basic!: BasicInfoRefs;
-  private minimap!: MinimapRefs;
-  private bag!: BagRefs;
-  private skills!: SkillAreaRefs;
+  private topLeft!: HudTopLeft;
+  private minimap!: HudMinimap;
+  private hotbar!: HudHotbar;
+  private statsWin!: StatsWindow;
+  private invWin!: InventoryWindow;
+  private spellWin!: SpellbookWindow;
+  private social!: SocialAndModals;
   private log!: LogRefs;
-  private minimapCollapsed = false;
+  private art: SparkArtProvider = {};
   private itemIcons: Record<number, string> = {};
   private muted = false;
   private readonly logLines: string[] = [];
-  private playerName = 'Novice';
+  private mounted = false;
 
   constructor(
     store: WorldStateStore,
-    assets: AssetManifest,
+    _assets: AssetManifest,
     hotkeys: SkillHotkeyBar,
     callbacks: HudCallbacks,
   ) {
     this.store = store;
-    this.assets = assets;
     this.hotkeys = hotkeys;
     this.callbacks = callbacks;
     this.deathModal = new DeathModal(() => this.callbacks.onRequestRespawn());
@@ -71,87 +69,152 @@ export class HudController {
 
   mount(rootEl: HTMLElement): void {
     rootEl.textContent = '';
-    this.basic = buildBasicInfoWindow(this.playerName, this.store.selfLevel, () => {
-      this.callbacks.onTestGhostIdle();
+
+    this.topLeft = new HudTopLeft(this.store, {
+      onToggleBag: () => this.toggleInventory(),
+      onToggleStats: () => this.toggleStats(),
+      onToggleSpellbook: () => this.toggleSpellbook(),
+      onToggleEmotes: () => this.toggleEmotes(),
+      onToggleSettings: () => this.toggleSettings(),
     });
-    this.minimap = buildMinimapWindow(() => this.toggleMinimap());
-    this.bag = buildInventoryWindow();
-    this.skills = buildSkillAreaWindow(
-      this.assets,
-      this.muted ? createAudioMutedIcon(20) : createAudioOnIcon(20),
-      () => this.toggleInventory(),
-      () => this.toggleLog(),
-      () => {
-        const res = this.callbacks.onToggleMute();
-        this.setMuted(typeof res === 'boolean' ? res : !this.muted);
-      },
-      (slotId) => {
-        if (this.callbacks.onTriggerSkill) {
-          this.callbacks.onTriggerSkill(slotId);
+    this.minimap = new HudMinimap(this.store);
+    this.hotbar = new HudHotbar(this.store, {
+      onTriggerDash: () => this.callbacks.onTriggerDash?.(),
+      onTriggerSpellSlot: (slot, spellId) => {
+        if (this.callbacks.onTriggerSpellSlot) {
+          this.callbacks.onTriggerSpellSlot(slot, spellId);
         } else {
-          this.hotkeys.triggerSlot(slotId);
+          const fallbackSlot = Math.min(2, slot) as SkillSlotId;
+          this.callbacks.onTriggerSkill ? this.callbacks.onTriggerSkill(fallbackSlot) : this.hotkeys.triggerSlot(fallbackSlot);
         }
       },
-    );
+      onDropSpellOnHotbar: (slot, spellId) => this.callbacks.onSpellbookOp?.(1, spellId, slot),
+      onUsePotion: (itemId) => {
+        if (this.callbacks.onUsePotion) {
+          this.callbacks.onUsePotion(itemId);
+        } else {
+          const slot = this.store.findBagSlotByItemId(itemId);
+          if (slot >= 0) this.callbacks.onUseItem?.(slot, 0);
+        }
+      },
+      onInteract: (entityId) => this.callbacks.onInteract?.(entityId),
+    });
+    this.statsWin = new StatsWindow(this.store, (dStr, dAgi, dVit, dInt, dDex, dLuk) => {
+      this.callbacks.onAllocStats?.(dStr, dAgi, dVit, dInt, dDex, dLuk);
+    });
+    this.invWin = new InventoryWindow(this.store, (invSlot, action) => {
+      this.callbacks.onUseItem?.(invSlot, action);
+    });
+    this.spellWin = new SpellbookWindow(this.store, (subOp, spellId, hotbarSlot) => {
+      this.callbacks.onSpellbookOp?.(subOp, spellId, hotbarSlot);
+    });
+    this.social = new SocialAndModals({
+      onSendChatEmote: (emoteId, text) => this.callbacks.onSendChatEmote?.(emoteId, text),
+      onWarpSelect: (mapId) => this.callbacks.onWarpSelect?.(mapId),
+      onSetSavePoint: () => this.callbacks.onSetSavePoint?.(),
+      onSetVolume: (vol) => this.callbacks.onSetVolume?.(vol),
+      onToggleMute: () => {
+        const res = this.callbacks.onToggleMute();
+        this.setMuted(typeof res === 'boolean' ? res : !this.muted);
+        return res;
+      },
+      onTestGhostIdle: () => this.callbacks.onTestGhostIdle(),
+    });
     this.log = buildLogWindow();
-    rootEl.append(this.basic.root, this.minimap.root, this.bag.root, this.skills.root, this.log.root);
+    this.log.root.querySelector('.ro-monitor-row')?.addEventListener('click', () => this.toggleLog());
+
+    rootEl.append(
+      this.topLeft.root,
+      this.minimap.root,
+      this.hotbar.root,
+      this.log.root,
+      this.statsWin.root,
+      this.invWin.root,
+      this.spellWin.root,
+      this.social.emoteEl,
+      this.social.warpEl,
+      this.social.settingsEl,
+      this.social.toastEl,
+    );
     this.deathModal.mount(rootEl);
-    this.refreshBagIcons();
+    this.social.setMuted(this.muted);
+    this.applyArtProvider();
+    this.mounted = true;
+  }
+
+  handleEscapeKey(): void {
+    if (!this.mounted) return;
+    let closedAny = false;
+    for (const win of [this.statsWin.root, this.invWin.root, this.spellWin.root]) {
+      if (!win.classList.contains('ro-hidden')) {
+        win.classList.add('ro-hidden');
+        closedAny = true;
+      }
+    }
+    if (this.social.closeAll()) closedAny = true;
+    if (!closedAny) this.toggleSettings();
+  }
+
+  setArtProvider(art: SparkArtProvider): void {
+    this.art = art;
+    this.applyArtProvider();
   }
 
   setPlayerName(name: string): void {
-    this.playerName = name;
-    if (this.basic) {
-      this.basic.nameEl.textContent = name;
-    }
+    this.topLeft?.setPlayerName(name);
   }
 
   setItemIcons(icons: Record<number, string>): void {
     this.itemIcons = { ...icons };
-    this.refreshBagIcons();
+    this.applyArtProvider();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (!this.skills) return;
-    this.skills.muteBtn.textContent = '';
-    this.skills.muteBtn.appendChild(muted ? createAudioMutedIcon(20) : createAudioOnIcon(20));
-    const label = muted ? 'Unmute Audio' : 'Mute Audio';
-    this.skills.muteBtn.title = label;
-    this.skills.muteBtn.setAttribute('aria-label', label);
+    this.social?.setMuted(muted);
   }
 
   setSessionState(state: SessionStateCode): void {
-    if (!this.basic) return;
-    const badge = this.basic.sessionBadgeEl;
-    if (state === SESSION_STATE.ACTIVE) {
-      badge.className = 'ro-badge ro-badge-safe';
-      badge.textContent = 'ACTIVE';
-    } else if (state === SESSION_STATE.GHOST_IDLE) {
-      badge.className = 'ro-badge ro-badge-ghost';
-      badge.textContent = 'GHOST IDLE · 0 COST';
-    } else if (state === SESSION_STATE.RESYNCING) {
-      badge.className = 'ro-badge ro-badge-ghost';
-      badge.textContent = 'CHANNELING...';
-    } else {
-      badge.className = 'ro-badge';
-      badge.textContent = 'OFFLINE';
+    this.topLeft?.setSessionState(state);
+  }
+
+  private closeOtherCenterModals(except: HTMLElement | undefined): void {
+    const wins = [this.invWin?.root, this.statsWin?.root, this.spellWin?.root, this.social?.settingsEl, this.social?.warpEl];
+    for (let i = 0; i < wins.length; i++) {
+      const el = wins[i];
+      if (el && el !== except) el.classList.add('ro-hidden');
     }
   }
 
   toggleInventory(): void {
-    this.bag?.root.classList.toggle('ro-hidden');
+    const opening = this.invWin?.root.classList.contains('ro-hidden');
+    if (opening) this.closeOtherCenterModals(this.invWin?.root);
+    this.invWin?.toggle();
   }
-
-  toggleMinimap(): void {
-    this.minimapCollapsed = !this.minimapCollapsed;
-    this.minimap?.canvas.classList.toggle('ro-hidden', this.minimapCollapsed);
-    this.minimap?.root.classList.toggle('ro-minimap-collapsed', this.minimapCollapsed);
+  toggleStats(): void {
+    const opening = this.statsWin?.root.classList.contains('ro-hidden');
+    if (opening) this.closeOtherCenterModals(this.statsWin?.root);
+    this.statsWin?.toggle();
   }
-
-  toggleLog(): void {
-    this.log?.bodyEl.classList.toggle('ro-hidden');
+  toggleSpellbook(): void {
+    const opening = this.spellWin?.root.classList.contains('ro-hidden');
+    if (opening) this.closeOtherCenterModals(this.spellWin?.root);
+    this.spellWin?.toggle();
   }
+  toggleEmotes(): void { this.social?.toggleEmotes(); }
+  toggleSettings(): void {
+    const opening = this.social?.settingsEl.classList.contains('ro-hidden');
+    if (opening) this.closeOtherCenterModals(this.social?.settingsEl);
+    this.social?.toggleSettings();
+  }
+  toggleMinimap(): void { this.minimap?.toggleCollapse(); }
+  toggleLog(): void { this.log?.bodyEl.classList.toggle('ro-hidden'); }
+  openWarpModal(): void {
+    this.closeOtherCenterModals(this.social?.warpEl);
+    this.social?.openWarpModal();
+  }
+  showToast(message: string, durationMs = 2400): void { this.social?.showToast(message, durationMs); }
+  getNearbyInteractEntityId(): number { return this.hotbar?.getNearbyInteractEntityId() ?? 0; }
 
   updateMonitor(fps: number, frameMs: number, telemetry: NetTelemetry): void {
     if (!this.log) return;
@@ -183,96 +246,26 @@ export class HudController {
   }
 
   update(): void {
-    if (!this.basic) return;
-    this.basic.jobEl.textContent = `Lv.${this.store.selfLevel} Novice`;
-    const hpPct = Math.max(0, Math.min(100, (this.store.selfHp / Math.max(1, this.store.selfMaxHp)) * 100));
-    const spPct = Math.max(0, Math.min(100, (this.store.selfSp / Math.max(1, this.store.selfMaxSp)) * 100));
-    this.basic.hpFillEl.style.width = `${hpPct}%`;
-    this.basic.hpTextEl.textContent = `${this.store.selfHp} / ${this.store.selfMaxHp}`;
-    this.basic.spFillEl.style.width = `${spPct}%`;
-    this.basic.spTextEl.textContent = `${this.store.selfSp} / ${this.store.selfMaxSp}`;
-
-    const tx = this.store.selfTx;
-    const ty = this.store.selfTy;
-    this.basic.coordsEl.textContent = `(${tx}, ${ty})`;
-    const safe = isInSafeZone(tx, ty);
-    this.basic.zoneBadgeEl.textContent = safe ? 'Safe' : 'Field';
-    this.basic.zoneBadgeEl.className = safe ? 'ro-badge ro-badge-safe' : 'ro-badge ro-badge-field';
-
-    for (let i = 0; i < BAG_SLOT_ITEMS.length; i++) {
-      const qty = this.store.getItemQty(BAG_SLOT_ITEMS[i]!);
-      const qtyEl = this.bag.slotQtys[i];
-      if (qtyEl) {
-        qtyEl.textContent = `${qty}`;
-        qtyEl.classList.toggle('ro-bag-qty-zero', qty <= 0);
-      }
-      this.bag.slotIcons[i]?.classList.toggle('ro-bag-icon-empty', qty <= 0);
-    }
-
-    for (let i = 0; i < SKILL_SLOTS.length; i++) {
-      const cdEl = this.skills.cdOverlays[i];
-      const spec = SKILL_SLOTS[i]!;
-      const remain = remainingCooldownTicks(this.store.lastServerTick, this.store.skillReadyAtTicks[i] ?? 0);
-      if (!cdEl) continue;
-      if (remain > 0) {
-        const deg = Math.round(Math.min(1, remain / spec.cooldownTicks) * 360);
-        cdEl.style.display = 'block';
-        cdEl.style.background = `conic-gradient(rgba(12, 18, 30, 0.72) ${deg}deg, transparent ${deg}deg)`;
-      } else {
-        cdEl.style.display = 'none';
-      }
-    }
-
+    if (!this.mounted) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.topLeft.update(nowMs);
+    this.minimap.update();
+    this.hotbar.update(nowMs);
+    this.statsWin.update();
+    this.invWin.update();
+    this.spellWin.update();
     this.deathModal.sync(this.store.playerDead, this.store.deathAtMs);
-    this.renderMinimap();
   }
 
-  private refreshBagIcons(): void {
-    if (!this.bag) return;
-    for (let i = 0; i < BAG_SLOT_ITEMS.length; i++) {
-      const iconWrap = this.bag.slotIcons[i];
-      const itemId = BAG_SLOT_ITEMS[i]!;
-      if (!iconWrap) continue;
-      iconWrap.textContent = '';
-      const url = this.itemIcons[itemId];
-      if (url) {
-        const img = document.createElement('img');
-        img.src = url;
-        img.alt = BAG_ITEM_NAMES[itemId] ?? 'Item';
-        img.className = 'ro-bag-img';
-        iconWrap.appendChild(img);
-      } else {
-        iconWrap.appendChild(createFallbackItemIcon(itemId, 26));
-      }
-    }
-  }
-
-  private renderMinimap(): void {
-    const ctx = this.minimap.ctx;
-    if (!ctx || this.minimapCollapsed || this.minimap.root.classList.contains('ro-hidden')) return;
-    ctx.fillStyle = '#4e9e46';
-    ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
-    ctx.fillStyle = '#dfd0b0';
-    ctx.fillRect(SAFE_ZONE_MIN, SAFE_ZONE_MIN, SAFE_ZONE_MAX - SAFE_ZONE_MIN + 1, SAFE_ZONE_MAX - SAFE_ZONE_MIN + 1);
-    ctx.strokeStyle = '#fff0a8';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(SAFE_ZONE_MIN + 0.5, SAFE_ZONE_MIN + 0.5, SAFE_ZONE_MAX - SAFE_ZONE_MIN, SAFE_ZONE_MAX - SAFE_ZONE_MIN);
-
-    for (let i = 0; i < this.store.entities.length; i++) {
-      const ent = this.store.entities[i];
-      if (!ent || !ent.active) continue;
-      if (ent.kind === ENTITY_KIND.MONSTER) {
-        ctx.fillStyle = '#ff4f6d';
-        ctx.fillRect(ent.tx - 1, ent.ty - 1, 3, 3);
-      } else if (ent.kind === ENTITY_KIND.GROUND_DROP) {
-        ctx.fillStyle = '#ffe052';
-        ctx.fillRect(ent.tx, ent.ty, 2, 2);
-      } else if (ent.entityId !== this.store.selfId) {
-        ctx.fillStyle = '#73d0ff';
-        ctx.fillRect(ent.tx - 1, ent.ty - 1, 3, 3);
-      }
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(this.store.selfTx - 2, this.store.selfTy - 2, 4, 4);
+  private applyArtProvider(): void {
+    const merged: SparkArtProvider = {
+      getPortraitUrl: this.art.getPortraitUrl,
+      getSpellIconUrl: this.art.getSpellIconUrl,
+      getItemIconUrl: (itemId) => this.art.getItemIconUrl?.(itemId) ?? this.itemIcons[itemId] ?? '',
+    };
+    this.topLeft?.setArtProvider(merged);
+    this.hotbar?.setArtProvider(merged);
+    this.invWin?.setArtProvider(merged);
+    this.spellWin?.setArtProvider(merged);
   }
 }

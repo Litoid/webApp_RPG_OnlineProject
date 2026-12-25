@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/world/CombatSystem.ts
 import {
   COMBAT_EVENT_FLAG_BITS,
   CRIT_CHANCE_PERCENT,
@@ -5,18 +6,25 @@ import {
   CRIT_MULTIPLIER_NUM,
   ENTITY_ANIM_STATE,
   ITEM_ID,
+  ITEM_RARITY,
+  MAP_ID,
+  MONSTER_ARCHETYPE,
   SKILL_RESULT_STATUS,
   SKILL_TARGET_MODE,
+  TELEGRAPH_COLOR,
   chebyshevDistance,
   getSkillBySlot,
-  isInSafeZone,
+  getSpellById,
+  isRangedWeaponItem,
   isRareItem,
+  isSafeTileOnMap,
   isSkillReady,
   nextReadyTick,
 } from '@rpg/shared';
 import type { DropPool } from './DropPool.js';
 import type { MonsterPool } from './MonsterPool.js';
 import type { PlayerPool } from './PlayerPool.js';
+import { BASIC_ATTACK_COOLDOWN_TICKS } from './PlayerProgression.js';
 
 export interface CombatCallbacks {
   emitSkillResult(
@@ -40,6 +48,19 @@ export interface CombatCallbacks {
   ): void;
   onRareDropSpawned(itemId: number, tx: number, ty: number): void;
   markPlayerDirty(slotIndex: number): void;
+  onTelegraph?(
+    mapId: number,
+    shape: number,
+    color: number,
+    srcTx: number,
+    srcTy: number,
+    dstTx: number,
+    dstTy: number,
+    radius: number,
+    durationTicks: number,
+    casterId: number,
+  ): void;
+  onProgressionChanged?(slotIndex: number): void;
 }
 
 export interface SkillValidationResult {
@@ -50,6 +71,18 @@ export interface SkillValidationResult {
   readonly ty: number;
   readonly readyAtTick: number;
 }
+
+const GEAR_DROPS: readonly number[] = [
+  ITEM_ID.NOVICE_KNIFE,
+  ITEM_ID.APPRENTICE_STAFF,
+  ITEM_ID.STARWOOD_STAFF,
+  ITEM_ID.HUNTER_BOW,
+  ITEM_ID.COTTON_SHIRT,
+  ITEM_ID.ASTRAL_COAT,
+  ITEM_ID.RUNE_CIRCLET,
+  ITEM_ID.COMET_HAT,
+  ITEM_ID.STAR_RING,
+];
 
 export class CombatSystem {
   private readonly players: PlayerPool;
@@ -75,9 +108,45 @@ export class CombatSystem {
     return this.dropRng;
   }
 
-  private rollCrit(): boolean {
+  private rollCrit(chancePct: number = CRIT_CHANCE_PERCENT): boolean {
     this.critRng = (Math.imul(this.critRng, 1664525) + 1013904223) >>> 0;
-    return (this.critRng % 100) < CRIT_CHANCE_PERCENT;
+    return (this.critRng % 100) < chancePct;
+  }
+
+  private resolveSkillSpec(slotId: number, skillId: number) {
+    const slotSpec = getSkillBySlot(slotId);
+    if (slotSpec !== undefined && slotSpec.skillId === skillId) {
+      return {
+        skillId: slotSpec.skillId,
+        targetMode: slotSpec.targetMode,
+        rangeTiles: slotSpec.rangeTiles,
+        aoeRadiusTiles: slotSpec.aoeRadiusTiles,
+        cooldownTicks: slotSpec.cooldownTicks,
+        spCost: slotSpec.spCost,
+        power: slotSpec.power,
+        offensive: slotSpec.offensive,
+        element: 0,
+        shape: 0,
+        isSpellbook: false,
+      };
+    }
+    const spell = getSpellById(skillId);
+    if (spell !== undefined) {
+      return {
+        skillId: spell.spellId,
+        targetMode: spell.targetMode,
+        rangeTiles: spell.rangeTiles,
+        aoeRadiusTiles: spell.aoeRadiusTiles,
+        cooldownTicks: spell.cooldownTicks,
+        spCost: spell.spCost,
+        power: spell.basePower,
+        offensive: spell.offensive,
+        element: spell.element,
+        shape: spell.shape,
+        isSpellbook: true,
+      };
+    }
+    return undefined;
   }
 
   validateSkillCast(
@@ -92,13 +161,14 @@ export class CombatSystem {
     const casterEntityId = this.players.entityId[casterSlot] ?? 0;
     const cx = this.players.tx[casterSlot] ?? 0;
     const cy = this.players.ty[casterSlot] ?? 0;
-    const spec = getSkillBySlot(slotId);
+    const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
+    const spec = this.resolveSkillSpec(slotId, skillId);
 
-    if ((this.players.dead[casterSlot] ?? 0) === 1 || spec === undefined || spec.skillId !== skillId) {
+    if ((this.players.dead[casterSlot] ?? 0) === 1 || spec === undefined) {
       return { status: SKILL_RESULT_STATUS.INVALID_TARGET, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: 0 };
     }
 
-    const readyAt = this.players.getSkillReadyTick(casterSlot, slotId);
+    const readyAt = this.players.getSkillReadyTick(casterSlot, slotId % 3);
     if (!isSkillReady(currentTick, readyAt)) {
       return { status: SKILL_RESULT_STATUS.COOLDOWN, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
@@ -108,22 +178,26 @@ export class CombatSystem {
       return { status: SKILL_RESULT_STATUS.INSUFFICIENT_SP, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
 
+    if (spec.targetMode === SKILL_TARGET_MODE.SELF && spec.offensive === 0) {
+      return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId: casterEntityId, tx: cx, ty: cy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
+    }
+
+    if (spec.offensive === 1 && isSafeTileOnMap(mapId, cx, cy)) {
+      return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
+    }
+
     if (spec.targetMode === SKILL_TARGET_MODE.SELF) {
       return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId: casterEntityId, tx: cx, ty: cy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
     }
 
-    if (spec.offensive === 1 && isInSafeZone(cx, cy)) {
-      return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
-    }
-
     if (spec.targetMode === SKILL_TARGET_MODE.ENTITY) {
       const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
-      if (mIdx < 0) {
+      if (mIdx < 0 || (this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) {
         return { status: SKILL_RESULT_STATUS.INVALID_TARGET, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
       }
       const mx = this.monsters.tx[mIdx] ?? 0;
       const my = this.monsters.ty[mIdx] ?? 0;
-      if (spec.offensive === 1 && isInSafeZone(mx, my)) {
+      if (spec.offensive === 1 && isSafeTileOnMap(mapId, mx, my)) {
         return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId, tx: mx, ty: my, readyAtTick: readyAt };
       }
       if (chebyshevDistance(cx, cy, mx, my) > spec.rangeTiles) {
@@ -132,13 +206,43 @@ export class CombatSystem {
       return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId, tx: mx, ty: my, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
     }
 
-    if (spec.offensive === 1 && isInSafeZone(targetTx, targetTy)) {
+    if (spec.offensive === 1 && isSafeTileOnMap(mapId, targetTx, targetTy)) {
       return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
     if (chebyshevDistance(cx, cy, targetTx, targetTy) > spec.rangeTiles) {
       return { status: SKILL_RESULT_STATUS.OUT_OF_RANGE, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
     return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
+  }
+
+  executeBasicAttack(casterSlot: number, targetEntityId: number, currentTick: number, cb: CombatCallbacks): boolean {
+    if ((this.players.dead[casterSlot] ?? 0) === 1) return false;
+    const readyAt = this.players.prog.basicAttackReadyTick[casterSlot] ?? 0;
+    if (!isSkillReady(currentTick, readyAt)) return false;
+    const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
+    const cx = this.players.tx[casterSlot] ?? 0;
+    const cy = this.players.ty[casterSlot] ?? 0;
+    if (isSafeTileOnMap(mapId, cx, cy)) return false;
+
+    const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
+    if (mIdx < 0 || (this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) return false;
+    const mx = this.monsters.tx[mIdx] ?? 0;
+    const my = this.monsters.ty[mIdx] ?? 0;
+    if (isSafeTileOnMap(mapId, mx, my)) return false;
+
+    const weaponId = this.players.prog.getEquippedWeapon(casterSlot);
+    const maxRange = isRangedWeaponItem(weaponId) ? 8 : 2;
+    if (chebyshevDistance(cx, cy, mx, my) > maxRange) return false;
+
+    this.players.prog.basicAttackReadyTick[casterSlot] = nextReadyTick(currentTick, BASIC_ATTACK_COOLDOWN_TICKS);
+    this.players.lastCombatTick[casterSlot] = currentTick >>> 0;
+    this.players.animState[casterSlot] = ENTITY_ANIM_STATE.ATTACK;
+    this.players.animUntilTick[casterSlot] = (currentTick + 4) >>> 0;
+    this.players.dirtyMask[casterSlot] = 1;
+    const derived = this.players.prog.getDerivedStats(casterSlot);
+    this.applyDamageToMonster(casterSlot, this.players.entityId[casterSlot] ?? 0, mIdx, 0, Math.max(10, derived.atk), derived.critPct, currentTick, cb);
+    cb.markPlayerDirty(casterSlot);
+    return true;
   }
 
   executeSkill(
@@ -160,13 +264,12 @@ export class CombatSystem {
       return false;
     }
 
-    const spec = getSkillBySlot(slotId);
-    if (spec === undefined) {
-      return false;
-    }
+    const spec = this.resolveSkillSpec(slotId, skillId);
+    if (spec === undefined) return false;
+    const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
     const curSp = this.players.sp[casterSlot] ?? 0;
     this.players.sp[casterSlot] = curSp - spec.spCost;
-    this.players.setSkillReadyTick(casterSlot, slotId, check.readyAtTick);
+    this.players.setSkillReadyTick(casterSlot, slotId % 3, check.readyAtTick);
     this.players.animState[casterSlot] = ENTITY_ANIM_STATE.ATTACK;
     this.players.dirtyMask[casterSlot] = 1;
     cb.markPlayerDirty(casterSlot);
@@ -175,10 +278,23 @@ export class CombatSystem {
       cb.emitSkillResult(casterSlot, SKILL_RESULT_STATUS.OK, slotId, skillId, check.casterEntityId, check.targetEntityId, check.tx, check.ty, check.readyAtTick);
     }
 
-    if (spec.targetMode === SKILL_TARGET_MODE.SELF) {
+    const spellLv = Math.max(1, this.players.prog.getSpellLevel(casterSlot, skillId));
+    const derived = this.players.prog.getDerivedStats(casterSlot);
+    const spellDef = getSpellById(skillId);
+    const scaledPower =
+      !spec.isSpellbook && skillId === 1 && (this.players.level[casterSlot] ?? 1) === 1 && (this.players.prog.int[casterSlot] ?? 1) === 1 && this.players.prog.getEquippedWeapon(casterSlot) === 0
+        ? spec.power
+        : Math.round(spec.power + (spellLv - 1) * (spellDef?.powerPerLevel ?? 10) + Math.max(0, derived.matk - 16));
+    const critPct = spec.isSpellbook ? derived.critPct : CRIT_CHANCE_PERCENT;
+
+    if (cb.onTelegraph !== undefined && spellDef !== undefined) {
+      cb.onTelegraph(mapId, spellDef.shape, TELEGRAPH_COLOR.FIRE + (spellDef.element % 4), this.players.tx[casterSlot] ?? 0, this.players.ty[casterSlot] ?? 0, check.tx, check.ty, Math.max(1, spec.aoeRadiusTiles), 5, check.casterEntityId);
+    }
+
+    if (spec.targetMode === SKILL_TARGET_MODE.SELF && spec.offensive === 0) {
       const curHp = this.players.hp[casterSlot] ?? 0;
-      const maxHp = this.players.maxHp[casterSlot] ?? 100;
-      const nextHp = Math.min(maxHp, curHp + spec.power);
+      const maxHp = this.players.maxHp[casterSlot] ?? 200;
+      const nextHp = Math.min(maxHp, curHp + scaledPower);
       this.players.hp[casterSlot] = nextHp;
       cb.emitCombatEvent(check.casterEntityId, check.casterEntityId, skillId, nextHp - curHp, nextHp, 0);
       return true;
@@ -189,22 +305,21 @@ export class CombatSystem {
     if (spec.targetMode === SKILL_TARGET_MODE.ENTITY) {
       const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
       if (mIdx >= 0) {
-        this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, spec.power, currentTick, cb);
+        this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, scaledPower, critPct, currentTick, cb);
       }
       return true;
     }
 
+    const originX = spec.targetMode === SKILL_TARGET_MODE.SELF ? (this.players.tx[casterSlot] ?? 0) : targetTx;
+    const originY = spec.targetMode === SKILL_TARGET_MODE.SELF ? (this.players.ty[casterSlot] ?? 0) : targetTy;
     for (let mIdx = 0; mIdx < this.monsters.capacity; mIdx++) {
-      if ((this.monsters.active[mIdx] ?? 0) === 0 || (this.monsters.alive[mIdx] ?? 0) === 0) {
-        continue;
-      }
+      if ((this.monsters.active[mIdx] ?? 0) === 0 || (this.monsters.alive[mIdx] ?? 0) === 0) continue;
+      if ((this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) continue;
       const mx = this.monsters.tx[mIdx] ?? 0;
       const my = this.monsters.ty[mIdx] ?? 0;
-      if (isInSafeZone(mx, my)) {
-        continue;
-      }
-      if (chebyshevDistance(targetTx, targetTy, mx, my) <= spec.aoeRadiusTiles) {
-        this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, spec.power, currentTick, cb);
+      if (isSafeTileOnMap(mapId, mx, my)) continue;
+      if (chebyshevDistance(originX, originY, mx, my) <= spec.aoeRadiusTiles) {
+        this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, scaledPower, critPct, currentTick, cb);
       }
     }
     return true;
@@ -216,38 +331,50 @@ export class CombatSystem {
     mIdx: number,
     skillId: number,
     baseDamage: number,
+    critPct: number,
     currentTick: number,
     cb: CombatCallbacks,
   ): void {
-    const isCrit = this.rollCrit();
+    const isCrit = this.rollCrit(critPct);
     const damage = isCrit ? Math.floor((baseDamage * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : baseDamage;
     const prevHp = this.monsters.hp[mIdx] ?? 0;
     const nextHp = prevHp > damage ? prevHp - damage : 0;
     const monsterEntityId = this.monsters.entityId[mIdx] ?? 0;
     const mx = this.monsters.tx[mIdx] ?? 0;
     const my = this.monsters.ty[mIdx] ?? 0;
+    const mMap = this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST;
+    const arch = this.monsters.archetype[mIdx] ?? MONSTER_ARCHETYPE.PORING;
     this.monsters.hp[mIdx] = nextHp;
     this.monsters.setAggro(mIdx, casterSlot);
     this.monsters.animState[mIdx] = nextHp === 0 ? ENTITY_ANIM_STATE.DEAD : ENTITY_ANIM_STATE.HIT;
     let flags: number = COMBAT_EVENT_FLAG_BITS.COMBAT_TAGGED;
-    if (isCrit) {
-      flags |= COMBAT_EVENT_FLAG_BITS.CRITICAL_HIT;
-    }
-    cb.emitCombatEvent(casterEntityId, monsterEntityId, skillId, -damage, nextHp, flags);
+    if (isCrit) flags |= COMBAT_EVENT_FLAG_BITS.CRITICAL_HIT;
     if (nextHp === 0) {
       this.monsters.killMonster(mIdx, currentTick);
-      this.players.exp[casterSlot] = (this.players.exp[casterSlot] ?? 0) + 15;
-      const roll = this.nextRand() % 100;
-      const itemId =
-        roll < 5
-          ? ITEM_ID.GOLDEN_PORING_CARD
-          : roll < 35
-            ? ITEM_ID.RED_POTION
-            : ITEM_ID.JELLOPY;
-      this.drops.spawnDrop(itemId, 1, mx, my, casterEntityId, currentTick);
-      if (isRareItem(itemId)) {
-        cb.onRareDropSpawned(itemId, mx, my);
+      const expGain = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 220 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 48 : 22;
+      const leveledUp = this.players.prog.grantExp(casterSlot, expGain);
+      if (leveledUp) flags |= COMBAT_EVENT_FLAG_BITS.LEVEL_UP;
+      this.players.prog.gold[casterSlot] = (this.players.prog.gold[casterSlot] ?? 0) + (arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 180 : 12);
+      if (arch === MONSTER_ARCHETYPE.VOID_WEAVER) {
+        this.players.prog.incrementQuestProgress(casterSlot, 'void_weaver');
+      } else if (arch === MONSTER_ARCHETYPE.HIVE_POD) {
+        this.players.prog.incrementQuestProgress(casterSlot, 'hive_pod');
+      } else {
+        this.players.prog.incrementQuestProgress(casterSlot, 'alien');
       }
+      if (cb.onProgressionChanged !== undefined) cb.onProgressionChanged(casterSlot);
+      const roll = this.nextRand() % 100;
+      let itemId: number = ITEM_ID.JELLOPY;
+      let rarity: number = ITEM_RARITY.WHITE;
+      if (arch === MONSTER_ARCHETYPE.VOID_WEAVER || roll < 18) {
+        itemId = GEAR_DROPS[this.nextRand() % GEAR_DROPS.length] ?? ITEM_ID.NOVICE_KNIFE;
+        rarity = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? ITEM_RARITY.PURPLE : roll < 4 ? ITEM_RARITY.GOLD : ITEM_RARITY.BLUE;
+      } else if (roll < 38) {
+        itemId = roll < 28 ? ITEM_ID.RED_POTION : ITEM_ID.MANA_CELL;
+      }
+      this.drops.spawnDrop(itemId, 1, mx, my, casterEntityId, currentTick, mMap, rarity);
+      if (isRareItem(itemId)) cb.onRareDropSpawned(itemId, mx, my);
     }
+    cb.emitCombatEvent(casterEntityId, monsterEntityId, skillId, -damage, nextHp, flags);
   }
 }

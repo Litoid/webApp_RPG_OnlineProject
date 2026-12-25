@@ -1,12 +1,18 @@
+// made by alienGraphs | server/src/net/PacketSender.ts
 import {
   SESSION_STATE,
+  encodeS2CChatEmote,
+  encodeS2CChestOpen,
   encodeS2CCombatEvent,
   encodeS2CGhostParkAck,
   encodeS2CGhostParkDeferred,
   encodeS2CInventorySync,
+  encodeS2CMapChange,
   encodeS2CPong,
+  encodeS2CProgressionSync,
   encodeS2CRenewAck,
   encodeS2CSkillResult,
+  encodeS2CTelegraph,
   encodeS2CVitalsSync,
   encodeS2CWelcome,
   type S2CWelcomePacket,
@@ -50,18 +56,14 @@ export class PacketSender {
     level: number,
     exp: number,
   ): void {
-    if (!socket.isOpen()) {
-      return;
-    }
+    if (!socket.isOpen()) return;
     const len = encodeS2CVitalsSync(this.txBuf, { hp, maxHp, sp, maxSp, level, exp });
     socket.sendBinary(this.txBuf.subarray(0, len));
   }
 
   sendVitalsSyncForSlot(slotIndex: number): void {
     const sock = this.sessions.getSocketBySlot(slotIndex);
-    if (sock === null || !sock.isOpen()) {
-      return;
-    }
+    if (sock === null || !sock.isOpen()) return;
     this.sendVitalsSync(
       sock,
       this.players.hp[slotIndex] ?? 0,
@@ -71,6 +73,19 @@ export class PacketSender {
       this.players.level[slotIndex] ?? 1,
       this.players.exp[slotIndex] ?? 0,
     );
+  }
+
+  sendProgressionSync(slotIndex: number, currentTick: number): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    const pkt = this.players.prog.buildProgressionPacket(slotIndex, currentTick);
+    sock.sendBinary(encodeS2CProgressionSync(pkt));
+  }
+
+  sendMapChange(slotIndex: number, mapId: number, tx: number, ty: number, flags: number = 0): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    sock.sendBinary(encodeS2CMapChange(mapId, tx, ty, flags));
   }
 
   sendParkDeferred(slotIndex: number, serverTick: number, retryAfterTicks: number): void {
@@ -92,9 +107,7 @@ export class PacketSender {
 
   sendInventorySync(slotIndex: number): void {
     const sock = this.sessions.getSocketBySlot(slotIndex);
-    if (sock === null || !sock.isOpen()) {
-      return;
-    }
+    if (sock === null || !sock.isOpen()) return;
     const entries = this.players.collectInventoryEntries(slotIndex);
     const len = encodeS2CInventorySync(this.txBuf, entries, entries.length);
     sock.sendBinary(this.txBuf.subarray(0, len));
@@ -112,9 +125,7 @@ export class PacketSender {
     readyAtTick: number,
   ): void {
     const sock = this.sessions.getSocketBySlot(casterSlot);
-    if (sock === null || !sock.isOpen()) {
-      return;
-    }
+    if (sock === null || !sock.isOpen()) return;
     const len = encodeS2CSkillResult(this.txBuf, {
       status,
       slotId,
@@ -140,6 +151,55 @@ export class PacketSender {
     const packet = this.txBuf.subarray(0, len);
     for (let slot = 0; slot < this.players.capacity; slot++) {
       if ((this.players.active[slot] ?? 0) === 1 && (this.players.state[slot] ?? 0) === SESSION_STATE.ACTIVE) {
+        const sock = this.sessions.getSocketBySlot(slot);
+        if (sock !== null && sock.isOpen()) {
+          sock.sendBinary(packet);
+        }
+      }
+    }
+  }
+
+  broadcastTelegraph(
+    mapId: number,
+    shape: number,
+    color: number,
+    srcTx: number,
+    srcTy: number,
+    dstTx: number,
+    dstTy: number,
+    radius: number,
+    durationTicks: number,
+    casterId: number,
+  ): void {
+    const packet = encodeS2CTelegraph({
+      shape,
+      color,
+      srcTx,
+      srcTy,
+      dstTx,
+      dstTy,
+      radius,
+      durationTicks,
+      casterId,
+    });
+    this.broadcastToMap(mapId, packet);
+  }
+
+  broadcastChatEmote(mapId: number, entityId: number, emoteId: number, text: string): void {
+    this.broadcastToMap(mapId, encodeS2CChatEmote(entityId, emoteId, text));
+  }
+
+  broadcastChestOpen(mapId: number, chestEntityId: number, itemId: number, rarity: number, qty: number): void {
+    this.broadcastToMap(mapId, encodeS2CChestOpen(chestEntityId, itemId, rarity, qty));
+  }
+
+  private broadcastToMap(mapId: number, packet: Uint8Array): void {
+    for (let slot = 0; slot < this.players.capacity; slot++) {
+      if (
+        (this.players.active[slot] ?? 0) === 1 &&
+        (this.players.state[slot] ?? 0) === SESSION_STATE.ACTIVE &&
+        (this.players.prog.mapId[slot] ?? 0) === mapId
+      ) {
         const sock = this.sessions.getSocketBySlot(slot);
         if (sock !== null && sock.isOpen()) {
           sock.sendBinary(packet);

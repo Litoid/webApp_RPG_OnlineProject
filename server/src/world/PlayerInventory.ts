@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/world/PlayerInventory.ts
 import {
   MAX_INVENTORY_SLOTS,
   packInventorySlot,

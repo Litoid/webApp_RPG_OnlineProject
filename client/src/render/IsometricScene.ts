@@ -1,23 +1,31 @@
+// made by alienGraphs | client/src/render/IsometricScene.ts
 import {
+  MAP_ID,
   MAP_SIZE,
   SAFE_ZONE_MAX,
   SAFE_ZONE_MIN,
   TOWN_SPAWN_TX,
   TOWN_SPAWN_TY,
 } from '@rpg/shared';
-import type { ClientEntity, WorldStateStore } from '../net/WorldStateStore.js';
+import type { ClientEntity } from '../net/WorldStateStore.js';
 import type { AssetManifest } from './AssetManifest.js';
 import { BillboardSprites } from './BillboardSprites.js';
 import { CombatVfxLayer } from './CombatVfxLayer.js';
 import { IsoProjection, type ScreenPoint, type TileCoord } from './IsoProjection.js';
+import { getSelfWorldPos, getStoreMapId, type RenderStoreView } from './RenderStoreView.js';
 import {
-  drawFieldTrees,
   drawPronteraFountain,
   drawSafeZonePillars,
   drawTerrainTileDetails,
-  drawTownDecorations,
 } from './SceneDiorama.js';
 import { bindSceneInputs } from './SceneInput.js';
+import {
+  drawPlayerLanternAndVignette,
+  drawTwilightMapProps,
+  drawTwilightSky,
+  getTwilightTileColor,
+  isVaultWallTile,
+} from './TwilightMaps.js';
 import { WakeChannelingOverlay } from './WakeChannelingOverlay.js';
 
 export interface SceneTapEvent {
@@ -43,7 +51,7 @@ export class IsometricScene {
   readonly wakeOverlay: WakeChannelingOverlay;
 
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly store: WorldStateStore;
+  private readonly store: RenderStoreView;
   private readonly pollen: PollenParticle[] = [];
   private readonly pt: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly pA: ScreenPoint = { x: 0, y: 0, depth: 0 };
@@ -52,6 +60,8 @@ export class IsometricScene {
   private readonly pD: ScreenPoint = { x: 0, y: 0, depth: 0 };
 
   private onTap: ((ev: SceneTapEvent) => void) | null = null;
+  private onAimMove: ((tx: number, ty: number) => void) | null = null;
+  private onCancelAim: (() => void) | null = null;
   private hitTestEntity: ((sx: number, sy: number) => ClientEntity | null) | null = null;
   private rafId = 0;
   private lastFrameMs = 0;
@@ -60,10 +70,12 @@ export class IsometricScene {
   private deathActive = false;
   private deathElapsedMs = 0;
   private smoothFrameMs = 16.6;
+  private shakeIntensity = 0;
+  private shakeEndMs = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
-    store: WorldStateStore,
+    store: RenderStoreView,
     assets: AssetManifest,
   ) {
     this.canvas = canvas;
@@ -78,7 +90,7 @@ export class IsometricScene {
     this.vfx = new CombatVfxLayer();
     this.wakeOverlay = new WakeChannelingOverlay();
 
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 42; i++) {
       this.pollen.push({
         wx: TOWN_SPAWN_TX - 22 + ((i * 37) % 44),
         wy: TOWN_SPAWN_TY - 22 + ((i * 23) % 44),
@@ -93,15 +105,28 @@ export class IsometricScene {
       onResize: () => this.resize(),
       hitTestEntity: (sx, sy) => (this.hitTestEntity ? this.hitTestEntity(sx, sy) : null),
       onTap: (sx, sy, tile, entity) => {
-        if (this.onTap) {
-          this.onTap({ sx, sy, tile, entity });
-        }
+        if (this.onTap) this.onTap({ sx, sy, tile, entity });
+      },
+      onAimMove: (tx, ty) => {
+        if (this.onAimMove) this.onAimMove(tx, ty);
+      },
+      onCancelAim: () => {
+        if (this.onCancelAim) this.onCancelAim();
       },
     });
   }
 
+  // ===== PUBLIC API =====
   setTapHandler(cb: (ev: SceneTapEvent) => void): void {
     this.onTap = cb;
+  }
+
+  setAimMoveHandler(cb: (tx: number, ty: number) => void): void {
+    this.onAimMove = cb;
+  }
+
+  setCancelAimHandler(cb: () => void): void {
+    this.onCancelAim = cb;
   }
 
   setEntityHitTester(cb: (sx: number, sy: number) => ClientEntity | null): void {
@@ -112,10 +137,20 @@ export class IsometricScene {
     this.proj.orbitYaw(deltaRad);
   }
 
+  triggerShake(intensity = 5, durationMs = 180): void {
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    this.shakeEndMs = Math.max(this.shakeEndMs, this.animTimeMs + durationMs);
+  }
+
+  spawnChestBurst(tx: number, ty: number): void {
+    this.vfx.spawnChestBurst(tx, ty, this.animTimeMs);
+    this.triggerShake(3.5, 140);
+  }
+
   setDeathMode(dead: boolean, elapsedMs: number): void {
     this.deathActive = dead;
     this.deathElapsedMs = Math.max(0, elapsedMs);
-    this.canvas.style.filter = dead ? 'grayscale(1) contrast(1.06) brightness(0.88)' : 'none';
+    this.canvas.style.filter = dead ? 'grayscale(1) contrast(1.06) brightness(0.84)' : 'none';
   }
 
   startEntityCast(entityId: number, skillId: number, durationMs = 500): void {
@@ -133,55 +168,36 @@ export class IsometricScene {
     isHeal: boolean,
     targetDied: boolean,
   ): void {
-    this.vfx.spawnCombatEffect(
-      srcX,
-      srcY,
-      dstX,
-      dstY,
-      skillId,
-      hpDelta,
-      isCrit,
-      isHeal,
-      targetDied,
-      this.animTimeMs,
-    );
+    if (isCrit) {
+      this.triggerShake(6, 180);
+    }
+    this.vfx.spawnCombatEffect(srcX, srcY, dstX, dstY, skillId, hpDelta, isCrit, isHeal, targetDied, this.animTimeMs);
   }
 
   getFpsStats(): { fps: number; frameMs: number } {
     const ms = Math.max(1, this.smoothFrameMs);
-    return {
-      fps: Math.min(120, Math.round(1000 / ms)),
-      frameMs: Math.round(ms * 10) / 10,
-    };
+    return { fps: Math.min(120, Math.round(1000 / ms)), frameMs: Math.round(ms * 10) / 10 };
   }
 
   start(): void {
-    if (this.running) {
-      return;
-    }
+    if (this.running) return;
     this.running = true;
     this.lastFrameMs = performance.now();
     this.animTimeMs = this.lastFrameMs;
     const loop = (nowMs: number): void => {
-      if (!this.running) {
-        return;
-      }
+      if (!this.running) return;
       const rawDtMs = Math.min(100, Math.max(1, nowMs - this.lastFrameMs));
       this.lastFrameMs = nowMs;
       this.smoothFrameMs = this.smoothFrameMs * 0.9 + rawDtMs * 0.1;
 
       const timeScale = this.deathActive && this.deathElapsedMs < 1200 ? 0.25 : 1;
-      if (this.deathActive) {
-        this.deathElapsedMs += rawDtMs;
-      }
+      if (this.deathActive) this.deathElapsedMs += rawDtMs;
       const dtSec = (rawDtMs / 1000) * timeScale;
       this.animTimeMs += rawDtMs * timeScale;
 
       this.store.stepInterpolation(dtSec);
-      const selfEnt = this.store.getEntityById(this.store.selfId);
-      const followX = selfEnt ? selfEnt.renderX : this.store.selfTx;
-      const followY = selfEnt ? selfEnt.renderY : this.store.selfTy;
-      this.proj.followTarget(followX, followY, dtSec);
+      const selfPos = getSelfWorldPos(this.store);
+      this.proj.followTarget(selfPos.x, selfPos.y, dtSec);
       this.renderFrame(this.animTimeMs);
       this.rafId = requestAnimationFrame(loop);
     };
@@ -209,35 +225,43 @@ export class IsometricScene {
     this.proj.setViewport(width, height);
   }
 
+  // ===== FRAME RENDER PIPELINE =====
   private renderFrame(nowMs: number): void {
     const ctx = this.ctx;
     const w = this.proj.viewportW;
     const h = this.proj.viewportH;
+    const mapId = getStoreMapId(this.store);
+    const selfPos = getSelfWorldPos(this.store);
 
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, '#5a94c9');
-    sky.addColorStop(0.55, '#8ac0e8');
-    sky.addColorStop(1, '#3b6e52');
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    if (nowMs < this.shakeEndMs) {
+      const amt = this.shakeIntensity * ((this.shakeEndMs - nowMs) / 180);
+      ctx.translate((Math.random() - 0.5) * amt * 2, (Math.random() - 0.5) * amt * 2);
+    } else {
+      this.shakeIntensity = 0;
+    }
 
-    this.drawVisibleTerrain(ctx);
+    drawTwilightSky(ctx, w, h, mapId);
+    this.drawVisibleTerrain(ctx, mapId);
     this.vfx.renderGroundLayer(ctx, this.proj, nowMs, this.store);
-    drawSafeZonePillars(ctx, this.proj, this.pt, nowMs);
-    drawTownDecorations(ctx, this.proj, this.pt, nowMs);
-    drawFieldTrees(ctx, this.proj, this.pt, nowMs);
-    drawPronteraFountain(ctx, this.proj, this.pt, nowMs);
 
-    const selfEnt = this.store.getEntityById(this.store.selfId);
-    const px = selfEnt ? selfEnt.renderX : this.store.selfTx;
-    const py = selfEnt ? selfEnt.renderY : this.store.selfTy;
-    this.wakeOverlay.render(ctx, this.proj, px, py, nowMs);
+    if (mapId === MAP_ID.STARHAVEN_BASE || mapId === MAP_ID.NEBULA_OUTPOST) {
+      drawSafeZonePillars(ctx, this.proj, this.pt, nowMs);
+    }
+    if (mapId === MAP_ID.STARHAVEN_BASE) {
+      drawPronteraFountain(ctx, this.proj, this.pt, nowMs);
+    }
+    drawTwilightMapProps(ctx, this.proj, mapId, this.pt, nowMs);
+
+    this.wakeOverlay.render(ctx, this.proj, selfPos.x, selfPos.y, nowMs);
     this.billboards.render(ctx, this.proj, this.store, nowMs);
     this.vfx.renderOverlayLayer(ctx, this.proj, nowMs, this.store);
-    this.drawPollen(ctx, nowMs);
+    this.drawFireflies(ctx, mapId, nowMs);
+    drawPlayerLanternAndVignette(ctx, this.proj, selfPos.x, selfPos.y, mapId, this.pt);
+    ctx.restore();
   }
 
-  private drawVisibleTerrain(ctx: CanvasRenderingContext2D): void {
+  private drawVisibleTerrain(ctx: CanvasRenderingContext2D, mapId: number): void {
     const scale = this.proj.getTileScale();
     const radius = Math.min(26, Math.ceil(Math.max(this.proj.viewportW, this.proj.viewportH) / (scale * 1.3)) + 3);
     const minTx = Math.max(0, Math.floor(this.proj.camX) - radius);
@@ -247,48 +271,29 @@ export class IsometricScene {
 
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
-        const isSafe = tx >= SAFE_ZONE_MIN && tx <= SAFE_ZONE_MAX && ty >= SAFE_ZONE_MIN && ty <= SAFE_ZONE_MAX;
-        const alt = ((tx + ty) & 1) === 0;
-        const isCrossRoad = Math.abs(tx - TOWN_SPAWN_TX) <= 1 || Math.abs(ty - TOWN_SPAWN_TY) <= 1;
-
         const a = this.proj.worldToScreen(tx - 0.5, ty - 0.5, 0, this.pA);
         const b = this.proj.worldToScreen(tx + 0.5, ty - 0.5, 0, this.pB);
         const c = this.proj.worldToScreen(tx + 0.5, ty + 0.5, 0, this.pC);
         const d = this.proj.worldToScreen(tx - 0.5, ty + 0.5, 0, this.pD);
-
-        if (a.x < -60 && b.x < -60 && c.x < -60 && d.x < -60) {
-          continue;
-        }
-        if (a.x > this.proj.viewportW + 60 && b.x > this.proj.viewportW + 60) {
+        if ((a.x < -60 && b.x < -60 && c.x < -60 && d.x < -60) || (a.x > this.proj.viewportW + 60 && b.x > this.proj.viewportW + 60)) {
           continue;
         }
 
-        if (isSafe) {
-          ctx.fillStyle = isCrossRoad
-            ? alt ? '#eddcb8' : '#e4d1a8'
-            : alt ? '#dfd0b0' : '#d2bf9b';
-        } else if (isCrossRoad) {
-          ctx.fillStyle = alt ? '#ccb280' : '#bfa370';
-        } else {
-          ctx.fillStyle = alt ? '#66b85c' : '#56a64d';
-        }
-
+        ctx.fillStyle = getTwilightTileColor(mapId, tx, ty);
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.lineTo(c.x, c.y);
-        ctx.lineTo(d.x, d.y);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y);
         ctx.closePath();
         ctx.fill();
 
-        const cx = (a.x + c.x) * 0.5;
-        const cy = (a.y + c.y) * 0.5;
-        drawTerrainTileDetails(ctx, cx, cy, tx, ty, isSafe, isCrossRoad, scale);
+        const isSafe = tx >= SAFE_ZONE_MIN && tx <= SAFE_ZONE_MAX && ty >= SAFE_ZONE_MIN && ty <= SAFE_ZONE_MAX;
+        const isCrossRoad = Math.abs(tx - TOWN_SPAWN_TX) <= 1 || Math.abs(ty - TOWN_SPAWN_TY) <= 1;
+        drawTerrainTileDetails(ctx, (a.x + c.x) * 0.5, (a.y + c.y) * 0.5, tx, ty, isSafe, isCrossRoad, scale);
 
-        const isEdge =
-          tx === SAFE_ZONE_MIN || tx === SAFE_ZONE_MAX || ty === SAFE_ZONE_MIN || ty === SAFE_ZONE_MAX;
-        if (isSafe && isEdge) {
-          ctx.strokeStyle = 'rgba(248, 224, 148, 0.72)';
+        if (mapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
+          ctx.fillStyle = '#2d3145';
+          ctx.fillRect((a.x + c.x) * 0.5 - scale * 0.36, (a.y + c.y) * 0.5 - scale * 0.72, scale * 0.72, scale * 0.72);
+        } else if (isSafe && mapId !== MAP_ID.VOID_VAULT && (tx === SAFE_ZONE_MIN || tx === SAFE_ZONE_MAX || ty === SAFE_ZONE_MIN || ty === SAFE_ZONE_MAX)) {
+          ctx.strokeStyle = 'rgba(79, 230, 240, 0.36)';
           ctx.lineWidth = 1.2;
           ctx.stroke();
         }
@@ -296,15 +301,13 @@ export class IsometricScene {
     }
   }
 
-  private drawPollen(ctx: CanvasRenderingContext2D, nowMs: number): void {
+  private drawFireflies(ctx: CanvasRenderingContext2D, mapId: number, nowMs: number): void {
     const t = nowMs * 0.001;
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 250, 210, 0.72)';
+    ctx.fillStyle = mapId === MAP_ID.VOID_VAULT ? 'rgba(196, 128, 255, 0.65)' : 'rgba(128, 240, 255, 0.62)';
     for (let i = 0; i < this.pollen.length; i++) {
       const m = this.pollen[i];
-      if (!m) {
-        continue;
-      }
+      if (!m) continue;
       const wx = m.wx + Math.sin(t * m.speed + m.phase) * 0.6;
       const wy = m.wy + Math.cos(t * m.speed * 0.8 + m.phase) * 0.6;
       const p = this.proj.worldToScreen(wx, wy, m.wz, this.pt);

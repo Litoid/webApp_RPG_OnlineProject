@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/constants/SessionState.ts
 export const SESSION_STATE = {
   OFFLINE: 0,
   ACTIVE: 1,

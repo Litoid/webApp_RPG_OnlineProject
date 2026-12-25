@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/ui/DeathModal.ts
 import { createSkullIcon } from './HudIcons.js';
 
 const RESPAWN_LOCK_MS = 3000;

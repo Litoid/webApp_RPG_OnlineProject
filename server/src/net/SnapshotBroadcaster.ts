@@ -1,4 +1,6 @@
+// made by alienGraphs | server/src/net/SnapshotBroadcaster.ts
 import {
+  MAP_ID,
   SESSION_STATE,
   encodeS2CSnapshotDelta,
   encodeS2CSnapshotFull,
@@ -8,6 +10,7 @@ import type { DropPool } from '../world/DropPool.js';
 import type { MonsterPool } from '../world/MonsterPool.js';
 import type { PlayerPool } from '../world/PlayerPool.js';
 import type { SpatialHashGrid } from '../world/SpatialHashGrid.js';
+import type { WorldZoneManager } from '../world/WorldZoneManager.js';
 import type { SessionRegistry } from './SessionRegistry.js';
 
 const HANDLE_KIND_PLAYER = 1;
@@ -22,6 +25,7 @@ export class SnapshotBroadcaster {
   private readonly monsters: MonsterPool;
   private readonly drops: DropPool;
   private readonly spatialGrid: SpatialHashGrid;
+  private readonly zones: WorldZoneManager;
   private readonly sessions: SessionRegistry;
   private readonly txBuf: Uint8Array;
   private readonly queryHandles: Int32Array;
@@ -37,6 +41,7 @@ export class SnapshotBroadcaster {
     monsters: MonsterPool,
     drops: DropPool,
     spatialGrid: SpatialHashGrid,
+    zones: WorldZoneManager,
     sessions: SessionRegistry,
     txBuf: Uint8Array,
   ) {
@@ -44,6 +49,7 @@ export class SnapshotBroadcaster {
     this.monsters = monsters;
     this.drops = drops;
     this.spatialGrid = spatialGrid;
+    this.zones = zones;
     this.sessions = sessions;
     this.txBuf = txBuf;
     this.queryHandles = new Int32Array(MAX_AOI_RESULTS);
@@ -88,9 +94,7 @@ export class SnapshotBroadcaster {
       }
     }
     for (let i = 0; i < this.monsters.capacity; i++) {
-      if ((this.monsters.active[i] ?? 0) === 0) {
-        continue;
-      }
+      if ((this.monsters.active[i] ?? 0) === 0) continue;
       const isAlive = (this.monsters.alive[i] ?? 0) === 1;
       const animUntil = this.monsters.deathAnimUntilTick[i] ?? 0;
       if (isAlive || (animUntil > 0 && currentTick < animUntil)) {
@@ -114,9 +118,7 @@ export class SnapshotBroadcaster {
 
   sendFullSnapshot(slotIndex: number, tick: number): void {
     const sock = this.sessions.getSocketBySlot(slotIndex);
-    if (sock === null || !sock.isOpen()) {
-      return;
-    }
+    if (sock === null || !sock.isOpen()) return;
     const viewerId = this.players.entityId[slotIndex] ?? 0;
     const count = this.queryAndFillRecords(slotIndex, viewerId, tick);
     const prevIds = this.slotVisiblePrev[slotIndex];
@@ -137,9 +139,7 @@ export class SnapshotBroadcaster {
         continue;
       }
       const sock = this.sessions.getSocketBySlot(slot);
-      if (sock === null || !sock.isOpen()) {
-        continue;
-      }
+      if (sock === null || !sock.isOpen()) continue;
       const viewerId = this.players.entityId[slot] ?? 0;
       const count = this.queryAndFillRecords(slot, viewerId, currentTick);
       const prevIds = this.slotVisiblePrev[slot];
@@ -155,9 +155,7 @@ export class SnapshotBroadcaster {
               break;
             }
           }
-          if (!stillVisible) {
-            this.removeScratch.push(id);
-          }
+          if (!stillVisible) this.removeScratch.push(id);
         }
         for (let n = 0; n < count; n++) {
           prevIds[n] = this.slotVisibleNext[n] ?? 0;
@@ -177,30 +175,34 @@ export class SnapshotBroadcaster {
   }
 
   private queryAndFillRecords(slotIndex: number, viewerId: number, currentTick: number): number {
+    const viewerMap = this.players.prog.mapId[slotIndex] ?? MAP_ID.NEBULA_OUTPOST;
     const count = this.spatialGrid.query3x3(
       this.players.tx[slotIndex] ?? 0,
       this.players.ty[slotIndex] ?? 0,
       this.queryHandles,
     );
     this.upsertScratch.length = 0;
+    let writeIdx = 0;
     for (let i = 0; i < count; i++) {
       const handle = this.queryHandles[i] ?? 0;
       const kind = handle >>> HANDLE_KIND_SHIFT;
       const idx = handle & HANDLE_INDEX_MASK;
-      const rec = this.recordPool[i];
-      if (rec === undefined) {
-        continue;
-      }
+      const rec = this.recordPool[writeIdx];
+      if (rec === undefined) break;
       if (kind === HANDLE_KIND_PLAYER) {
+        if ((this.players.prog.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST) !== viewerMap) continue;
         this.players.fillEntityRecord(idx, currentTick, rec);
       } else if (kind === HANDLE_KIND_MONSTER) {
+        if ((this.monsters.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST) !== viewerMap) continue;
         this.monsters.fillEntityRecord(idx, rec);
       } else {
+        if ((this.drops.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST) !== viewerMap) continue;
         this.drops.fillEntityRecord(idx, viewerId, currentTick, rec);
       }
-      this.slotVisibleNext[i] = rec.entityId;
+      this.slotVisibleNext[writeIdx] = rec.entityId;
       this.upsertScratch.push(rec);
+      writeIdx += 1;
     }
-    return count;
+    return this.zones.fillZoneEntities(viewerMap, this.recordPool, this.upsertScratch, this.slotVisibleNext, writeIdx, currentTick);
   }
 }

@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/auth/FirebaseClientAuth.ts
 export interface AuthSession {
   uid: string;
   displayName: string;

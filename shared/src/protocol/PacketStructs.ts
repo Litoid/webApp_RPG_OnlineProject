@@ -1,3 +1,6 @@
+// made by alienGraphs | shared/src/protocol/PacketStructs.ts
+
+// ===== SHARED RECORD STRUCTS =====
 export interface EntityRecord {
   entityId: number;
   kind: number;
@@ -16,6 +19,7 @@ export interface InventoryEntry {
   qty: number;
 }
 
+// ===== PHASE 1-2 C2S PACKETS =====
 export interface C2SAuthPacket {
   flags: number;
   idToken: string;
@@ -54,6 +58,47 @@ export interface C2SPingPacket {
   clientTimeLowMs: number;
 }
 
+// ===== PHASE 3 C2S PACKETS =====
+export interface C2SBasicAttackPacket {
+  targetEntityId: number;
+}
+
+export interface C2SUseItemPacket {
+  invSlot: number;
+  action: number;
+}
+
+export interface C2SAllocStatsPacket {
+  dStr: number;
+  dAgi: number;
+  dVit: number;
+  dInt: number;
+  dDex: number;
+  dLuk: number;
+}
+
+export interface C2SSpellbookOpPacket {
+  subOp: number;
+  spellId: number;
+  hotbarSlot: number;
+}
+
+export interface C2SInteractPacket {
+  targetEntityId: number;
+  option: number;
+}
+
+export interface C2SWarpDashPacket {
+  tx: number;
+  ty: number;
+}
+
+export interface C2SChatEmotePacket {
+  emoteId: number;
+  text: string;
+}
+
+// ===== PHASE 1-2 S2C PACKETS =====
 export interface S2CWelcomePacket {
   selfId: number;
   tick: number;
@@ -131,4 +176,61 @@ export interface S2CVitalsSyncPacket {
   maxSp: number;
   level: number;
   exp: number;
+}
+
+// ===== PHASE 3 S2C PACKETS =====
+export interface S2CProgressionSyncPacket {
+  level: number;
+  exp: number;
+  nextExp: number;
+  statPoints: number;
+  skillPoints: number;
+  str: number;
+  agi: number;
+  vit: number;
+  int: number;
+  dex: number;
+  luk: number;
+  equipIds: number[];
+  equipRarities: number[];
+  hotbar: number[];
+  spellLevels: number[];
+  questStage: number;
+  questProgress: number;
+  questGoal: number;
+  mapId: number;
+  warpReadyInTicks: number;
+  gold: number;
+}
+
+export interface S2CMapChangePacket {
+  mapId: number;
+  tx: number;
+  ty: number;
+  flags: number;
+}
+
+export interface S2CTelegraphPacket {
+  shape: number;
+  color: number;
+  srcTx: number;
+  srcTy: number;
+  dstTx: number;
+  dstTy: number;
+  radius: number;
+  durationTicks: number;
+  casterId: number;
+}
+
+export interface S2CChatEmotePacket {
+  entityId: number;
+  emoteId: number;
+  text: string;
+}
+
+export interface S2CChestOpenPacket {
+  chestEntityId: number;
+  itemId: number;
+  rarity: number;
+  qty: number;
 }

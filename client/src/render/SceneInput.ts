@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/SceneInput.ts
 import type { ClientEntity } from '../net/WorldStateStore.js';
 import type { CombatVfxLayer } from './CombatVfxLayer.js';
 import type { IsoProjection, TileCoord } from './IsoProjection.js';
@@ -6,6 +7,8 @@ export interface SceneInputCallbacks {
   onResize: () => void;
   onTap: (sx: number, sy: number, tile: TileCoord, entity: ClientEntity | null) => void;
   hitTestEntity: (sx: number, sy: number) => ClientEntity | null;
+  onAimMove?: (tx: number, ty: number) => void;
+  onCancelAim?: () => void;
 }
 
 export function bindSceneInputs(
@@ -15,6 +18,7 @@ export function bindSceneInputs(
   callbacks: SceneInputCallbacks,
 ): void {
   let rightDragging = false;
+  let rightMoved = false;
   let lastDragX = 0;
   const activePointers = new Map<number, { x: number; y: number }>();
   let pointerDownPos: { x: number; y: number } | null = null;
@@ -36,6 +40,7 @@ export function bindSceneInputs(
     const sy = ev.clientY - rect.top;
     if (ev.button === 2) {
       rightDragging = true;
+      rightMoved = false;
       lastDragX = sx;
       return;
     }
@@ -58,7 +63,11 @@ export function bindSceneInputs(
     const sy = ev.clientY - rect.top;
 
     if (rightDragging) {
-      proj.orbitYaw((sx - lastDragX) * 0.008);
+      const dx = sx - lastDragX;
+      if (Math.abs(dx) > 2) {
+        rightMoved = true;
+      }
+      proj.orbitYaw(dx * 0.008);
       lastDragX = sx;
       return;
     }
@@ -85,6 +94,9 @@ export function bindSceneInputs(
     const hovered = proj.screenToTile(sx, sy);
     if (hovered) {
       vfx.setHoverTile(hovered.tx, hovered.ty);
+      if (callbacks.onAimMove) {
+        callbacks.onAimMove(hovered.tx, hovered.ty);
+      }
     } else {
       vfx.setHoverTile(-1, -1);
     }
@@ -92,6 +104,9 @@ export function bindSceneInputs(
 
   const endPointer = (ev: PointerEvent): void => {
     if (ev.button === 2) {
+      if (!rightMoved && callbacks.onCancelAim) {
+        callbacks.onCancelAim();
+      }
       rightDragging = false;
       return;
     }

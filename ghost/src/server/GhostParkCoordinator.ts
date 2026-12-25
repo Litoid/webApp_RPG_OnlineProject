@@ -1,3 +1,4 @@
+// made by alienGraphs | ghost/src/server/GhostParkCoordinator.ts
 import {
   COMBAT_TAG_TICKS,
   SESSION_STATE,

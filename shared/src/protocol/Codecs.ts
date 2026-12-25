@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/protocol/Codecs.ts
 import { createBinaryView, type BinaryView } from './BinaryView.js';
 import { C2S_OP, PACKET_SIZE, S2C_OP } from './PacketIds.js';
 import type {

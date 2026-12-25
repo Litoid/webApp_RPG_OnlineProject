@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/constants/SkillTable.ts
 export const SKILL_TARGET_MODE = {
   SELF: 0,
   ENTITY: 1,

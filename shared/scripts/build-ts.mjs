@@ -74,11 +74,15 @@ function copyClientAssets(repoRoot, clientDir, distDir) {
   if (existsSync(publicDir)) {
     cpSync(publicDir, distDir, { recursive: true });
   }
-  const themeCss = join(clientDir, 'src', 'ui', 'RoTheme.css');
-  if (existsSync(themeCss)) {
-    const targetCss = join(distDir, 'ui', 'RoTheme.css');
-    mkdirSync(dirname(targetCss), { recursive: true });
-    cpSync(themeCss, targetCss);
+  const uiSrcDir = join(clientDir, 'src', 'ui');
+  if (existsSync(uiSrcDir)) {
+    const uiDistDir = join(distDir, 'ui');
+    mkdirSync(uiDistDir, { recursive: true });
+    for (const entry of readdirSync(uiSrcDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.css')) {
+        cpSync(join(uiSrcDir, entry.name), join(uiDistDir, entry.name));
+      }
+    }
   }
   const sharedDist = join(repoRoot, 'shared', 'dist');
   if (existsSync(sharedDist)) {

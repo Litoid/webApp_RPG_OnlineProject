@@ -1,3 +1,6 @@
+// made by alienGraphs | shared/src/protocol/PacketIds.ts
+
+// ===== CLIENT TO SERVER OPCODES =====
 export const C2S_OP = {
   AUTH: 0x01,
   RENEW_AUTH: 0x02,
@@ -7,10 +10,18 @@ export const C2S_OP = {
   GHOST_PARK: 0x06,
   PING: 0x07,
   RESPAWN: 0x08,
+  BASIC_ATTACK: 0x09,
+  USE_ITEM: 0x0a,
+  ALLOC_STATS: 0x0b,
+  SPELLBOOK_OP: 0x0c,
+  INTERACT: 0x0d,
+  WARP_DASH: 0x0e,
+  CHAT_EMOTE: 0x0f,
 } as const;
 
 export type C2SOp = (typeof C2S_OP)[keyof typeof C2S_OP];
 
+// ===== SERVER TO CLIENT OPCODES =====
 export const S2C_OP = {
   WELCOME: 0x81,
   RENEW_ACK: 0x82,
@@ -23,10 +34,16 @@ export const S2C_OP = {
   GHOST_PARK_ACK: 0x89,
   PONG: 0x8a,
   VITALS_SYNC: 0x8b,
+  PROGRESSION_SYNC: 0x8c,
+  MAP_CHANGE: 0x8d,
+  TELEGRAPH: 0x8e,
+  CHAT_EMOTE: 0x8f,
+  CHEST_OPEN: 0x90,
 } as const;
 
 export type S2COp = (typeof S2C_OP)[keyof typeof S2C_OP];
 
+// ===== PACKET BYTE SIZES =====
 export const PACKET_SIZE = {
   ENTITY_RECORD_BYTES: 12,
   INVENTORY_ENTRY_BYTES: 4,
@@ -38,6 +55,13 @@ export const PACKET_SIZE = {
   C2S_GHOST_PARK_BYTES: 5,
   C2S_PING_BYTES: 5,
   C2S_RESPAWN: 1,
+  C2S_BASIC_ATTACK_BYTES: 3,
+  C2S_USE_ITEM_BYTES: 3,
+  C2S_ALLOC_STATS_BYTES: 7,
+  C2S_SPELLBOOK_OP_BYTES: 4,
+  C2S_INTERACT_BYTES: 4,
+  C2S_WARP_DASH_BYTES: 3,
+  C2S_CHAT_EMOTE_HEADER_BYTES: 3,
   S2C_WELCOME_BYTES: 24,
   S2C_RENEW_ACK_BYTES: 9,
   S2C_SNAPSHOT_FULL_HEADER_BYTES: 7,
@@ -49,4 +73,9 @@ export const PACKET_SIZE = {
   S2C_GHOST_PARK_ACK_BYTES: 7,
   S2C_PONG_BYTES: 9,
   S2C_VITALS_SYNC: 15,
+  S2C_PROGRESSION_SYNC: 54,
+  S2C_MAP_CHANGE_BYTES: 5,
+  S2C_TELEGRAPH_BYTES: 11,
+  S2C_CHAT_EMOTE_HEADER_BYTES: 5,
+  S2C_CHEST_OPEN_BYTES: 6,
 } as const;

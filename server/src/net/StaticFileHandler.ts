@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/net/StaticFileHandler.ts
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
@@ -96,8 +97,8 @@ export class StaticFileHandler {
     }
 
     const ext = path.extname(candidate).toLowerCase();
-    const isHtml = ext === '.html';
-    const cacheHeader = isHtml ? 'no-cache' : 'public, max-age=31536000, immutable';
+    const isMutableAsset = ext === '.html' || ext === '.js' || ext === '.css';
+    const cacheHeader = isMutableAsset ? 'no-cache' : 'public, max-age=31536000, immutable';
     res.writeHead(200, {
       'Content-Type': getMimeType(ext),
       'Cache-Control': cacheHeader,

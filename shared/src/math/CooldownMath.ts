@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/math/CooldownMath.ts
 import { COMBAT_TAG_TICKS } from '../constants/WorldConstants.js';
 
 export function toUint32(value: number): number {

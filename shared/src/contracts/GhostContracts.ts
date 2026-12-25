@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/contracts/GhostContracts.ts
 import type { SessionStateCode } from '../constants/SessionState.js';
 import type { SkillId, SkillSlotId } from '../constants/SkillTable.js';
 

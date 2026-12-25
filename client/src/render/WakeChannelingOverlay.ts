@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/WakeChannelingOverlay.ts
 import type { IsoProjection, ScreenPoint } from './IsoProjection.js';
 
 export class WakeChannelingOverlay {

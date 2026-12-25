@@ -1,10 +1,17 @@
+// made by alienGraphs | server/src/persistence/FirestoreWriteCoalescer.ts
 import {
   BASE_PLAYER_MAX_HP,
   BASE_PLAYER_MAX_SP,
+  DEFAULT_HOTBAR_SPELLS,
+  EQUIP_SLOT_COUNT,
+  ITEM_ID,
+  MAP_ID,
   MAX_ACTIVE_PLAYERS,
   MAX_INVENTORY_SLOTS,
+  SPELLBOOK_SPELLS,
   TOWN_SPAWN_TX,
   TOWN_SPAWN_TY,
+  packInventorySlot,
 } from '@rpg/shared';
 
 export interface PersistedCharacterRecord {
@@ -19,6 +26,19 @@ export interface PersistedCharacterRecord {
   exp: number;
   invSlots: number[];
   updatedAtMs: number;
+  mapId?: number;
+  saveMapId?: number;
+  statPoints?: number;
+  skillPoints?: number;
+  stats?: number[];
+  equipIds?: number[];
+  equipRarities?: number[];
+  hotbar?: number[];
+  spellLevels?: number[];
+  invRarities?: number[];
+  questStage?: number;
+  questProgress?: number;
+  gold?: number;
 }
 
 export interface ICharacterPersistenceStore {
@@ -28,10 +48,15 @@ export interface ICharacterPersistenceStore {
 }
 
 export function createDefaultCharacterRecord(uid: string, nowMs: number = Date.now()): PersistedCharacterRecord {
-  const invSlots = new Array<number>(MAX_INVENTORY_SLOTS);
-  for (let i = 0; i < MAX_INVENTORY_SLOTS; i++) {
-    invSlots[i] = 0;
-  }
+  const invSlots = new Array<number>(MAX_INVENTORY_SLOTS).fill(0);
+  invSlots[0] = packInventorySlot(ITEM_ID.APPRENTICE_STAFF, 1);
+  invSlots[1] = packInventorySlot(ITEM_ID.NOVICE_KNIFE, 1);
+  invSlots[2] = packInventorySlot(ITEM_ID.RED_POTION, 3);
+  invSlots[3] = packInventorySlot(ITEM_ID.MANA_CELL, 3);
+  const spellLevels = new Array<number>(SPELLBOOK_SPELLS.length).fill(0);
+  spellLevels[0] = 1;
+  spellLevels[4] = 1;
+  spellLevels[6] = 1;
   return {
     uid,
     tx: TOWN_SPAWN_TX,
@@ -44,6 +69,32 @@ export function createDefaultCharacterRecord(uid: string, nowMs: number = Date.n
     exp: 0,
     invSlots,
     updatedAtMs: nowMs,
+    mapId: MAP_ID.STARHAVEN_BASE,
+    saveMapId: MAP_ID.STARHAVEN_BASE,
+    statPoints: 5,
+    skillPoints: 1,
+    stats: [1, 1, 1, 1, 1, 1],
+    equipIds: new Array<number>(EQUIP_SLOT_COUNT).fill(0),
+    equipRarities: new Array<number>(EQUIP_SLOT_COUNT).fill(0),
+    hotbar: [...DEFAULT_HOTBAR_SPELLS],
+    spellLevels,
+    invRarities: new Array<number>(MAX_INVENTORY_SLOTS).fill(0),
+    questStage: 0,
+    questProgress: 0,
+    gold: 50,
+  };
+}
+
+function cloneRecord(rec: Readonly<PersistedCharacterRecord>): PersistedCharacterRecord {
+  return {
+    ...rec,
+    invSlots: rec.invSlots.slice(),
+    stats: rec.stats?.slice(),
+    equipIds: rec.equipIds?.slice(),
+    equipRarities: rec.equipRarities?.slice(),
+    hotbar: rec.hotbar?.slice(),
+    spellLevels: rec.spellLevels?.slice(),
+    invRarities: rec.invRarities?.slice(),
   };
 }
 
@@ -56,38 +107,11 @@ export class InMemoryPersistenceStore implements ICharacterPersistenceStore {
 
   async load(uid: string): Promise<PersistedCharacterRecord | null> {
     const existing = this.records.get(uid);
-    if (existing === undefined) {
-      return null;
-    }
-    return {
-      uid: existing.uid,
-      tx: existing.tx,
-      ty: existing.ty,
-      hp: existing.hp,
-      maxHp: existing.maxHp,
-      sp: existing.sp,
-      maxSp: existing.maxSp,
-      level: existing.level,
-      exp: existing.exp,
-      invSlots: existing.invSlots.slice(),
-      updatedAtMs: existing.updatedAtMs,
-    };
+    return existing === undefined ? null : cloneRecord(existing);
   }
 
   async saveOne(record: Readonly<PersistedCharacterRecord>): Promise<void> {
-    this.records.set(record.uid, {
-      uid: record.uid,
-      tx: record.tx,
-      ty: record.ty,
-      hp: record.hp,
-      maxHp: record.maxHp,
-      sp: record.sp,
-      maxSp: record.maxSp,
-      level: record.level,
-      exp: record.exp,
-      invSlots: record.invSlots.slice(),
-      updatedAtMs: record.updatedAtMs,
-    });
+    this.records.set(record.uid, cloneRecord(record));
   }
 
   async saveBatch(records: readonly Readonly<PersistedCharacterRecord>[]): Promise<void> {

@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/protocol/S2CCodecs.ts
 import { createBinaryView } from './BinaryView.js';
 import { PACKET_SIZE, S2C_OP } from './PacketIds.js';
 import { readEntityRecord, writeEntityRecord } from './Codecs.js';

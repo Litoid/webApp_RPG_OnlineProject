@@ -1,14 +1,20 @@
+// made by alienGraphs | client/src/net/WsTransportTypes.ts
 import {
   WS_CLOSE_CODE,
+  type S2CChatEmotePacket,
+  type S2CChestOpenPacket,
   type S2CCombatEventPacket,
   type S2CGhostParkAckPacket,
   type S2CGhostParkDeferredPacket,
   type S2CInventorySyncPacket,
+  type S2CMapChangePacket,
   type S2CPongPacket,
+  type S2CProgressionSyncPacket,
   type S2CRenewAckPacket,
   type S2CSkillResultPacket,
   type S2CSnapshotDeltaPacket,
   type S2CSnapshotFullPacket,
+  type S2CTelegraphPacket,
   type S2CVitalsSyncPacket,
   type S2CWelcomePacket,
 } from '@rpg/shared';
@@ -50,6 +56,11 @@ export interface WsTransportHandlers {
   onCombatEvent?: (pkt: S2CCombatEventPacket) => void;
   onInventorySync?: (pkt: S2CInventorySyncPacket) => void;
   onVitalsSync?: (pkt: S2CVitalsSyncPacket) => void;
+  onProgressionSync?: (pkt: S2CProgressionSyncPacket) => void;
+  onMapChange?: (pkt: S2CMapChangePacket) => void;
+  onTelegraph?: (pkt: S2CTelegraphPacket) => void;
+  onChatEmote?: (pkt: S2CChatEmotePacket) => void;
+  onChestOpen?: (pkt: S2CChestOpenPacket) => void;
   onGhostParkDeferred?: (pkt: S2CGhostParkDeferredPacket) => void;
   onGhostParkAck?: (pkt: S2CGhostParkAckPacket) => void;
   onPong?: (pkt: S2CPongPacket) => void;
@@ -84,12 +95,8 @@ export function isTerminalCloseCode(code: number): boolean {
 }
 
 export function toUint8Array(data: unknown): Uint8Array | null {
-  if (data instanceof ArrayBuffer) {
-    return new Uint8Array(data);
-  }
-  if (data instanceof Uint8Array) {
-    return data;
-  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (data instanceof Uint8Array) return data;
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }

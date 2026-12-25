@@ -1,9 +1,11 @@
+// made by alienGraphs | client/src/input/SkillHotkeyBar.ts
 import { SKILL_SLOTS, type SkillId, type SkillSlotId } from '@rpg/shared';
 
 export interface HotkeyCallbacks {
   onUseSkill: (slotId: SkillSlotId, skillId: SkillId) => void;
   onToggleInventory: () => void;
   onToggleMinimap: () => void;
+  onSpellSlot?: (slotIndex: number) => void;
 }
 
 export class SkillHotkeyBar {
@@ -23,20 +25,27 @@ export class SkillHotkeyBar {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
       }
-
       if (ev.key === 'F1' || ev.key === '1') {
         ev.preventDefault();
-        this.triggerSlot(0);
+        if (this.callbacks.onSpellSlot) this.callbacks.onSpellSlot(0);
+        else this.triggerSlot(0);
         return;
       }
       if (ev.key === 'F2' || ev.key === '2') {
         ev.preventDefault();
-        this.triggerSlot(1);
+        if (this.callbacks.onSpellSlot) this.callbacks.onSpellSlot(1);
+        else this.triggerSlot(1);
         return;
       }
       if (ev.key === 'F3' || ev.key === '3') {
         ev.preventDefault();
-        this.triggerSlot(2);
+        if (this.callbacks.onSpellSlot) this.callbacks.onSpellSlot(2);
+        else this.triggerSlot(2);
+        return;
+      }
+      if (ev.key === 'F4' || ev.key === '4') {
+        ev.preventDefault();
+        if (this.callbacks.onSpellSlot) this.callbacks.onSpellSlot(3);
         return;
       }
       if ((ev.altKey && (ev.key === 'e' || ev.key === 'E')) || ev.key === 'i' || ev.key === 'I') {

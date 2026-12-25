@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/SpriteDirections.ts
 export type BaseDir5 = 0 | 1 | 2 | 3 | 4;
 
 export interface DirSpriteResolution {
