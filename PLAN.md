@@ -63,27 +63,34 @@ webApp_RPG_OnlineProject/
 │       └── persistence/
 │           └── FirestoreWriteCoalescer.ts        # Dirty-slot bitset; writes ONLY on Ghost park, disconnect, rare drop, or SIGTERM WriteBatch
 │
-├── client/                                       # [T3: worker-client] Track 3 — Three.js isometric client + resilient WS (except index.html & src/main.ts)
+├── client/                                       # [T3: worker-client] Track 3 — Three.js RO isometric client + WS (except index.html & src/main.ts)
 │   ├── package.json                              # name: "@rpg/client" (three, firebase, vite, @rpg/shared, @rpg/ghost)
 │   ├── tsconfig.json
 │   ├── vite.config.ts
-│   ├── index.html                                # [T5: worker-integrator] Mount root & HUD container
+│   ├── index.html                                # [T5: worker-integrator] Mount root & RO HUD window containers
+│   ├── public/
+│   │   └── assets/
+│   │       └── manifest.json                     # [T3: worker-client] Swappable sprite/tile override map (empty overrides fall back to procedural RO art)
 │   └── src/
 │       ├── main.ts                               # [T5: worker-integrator] 30-line composition root wiring Auth + WsTransport + Scene + Ghost
 │       ├── auth/
-│       │   └── FirebaseClientAuth.ts             # Google Sign-In + Anonymous Auth ("Play as Guest") + getIdToken(forceRefresh)
+│       │   └── FirebaseClientAuth.ts             # RO classic login modal: Google Sign-In + Anonymous Auth ("Play as Guest")
 │       ├── net/
 │       │   ├── WsTransport.ts                    # Binary ArrayBuffer WS, 45m dual-socket make-before-break swap, 1-5s jittered reconnect, terminal close guards
 │       │   └── WorldStateStore.ts                # Fixed typed snapshot tables + freezeMode latch for GHOST_IDLE neighbor preservation
 │       ├── render/
-│       │   ├── IsometricScene.ts                 # Orthographic isometric rig, 3D stepped InstancedMesh terrain (Town plaza vs outer field)
-│       │   ├── BillboardSprites.ts               # Camera-facing 2D sprite quads with procedural canvas atlas + local 60fps ambient breathing
-│       │   └── WakeChannelingOverlay.ts          # Local channeling ring/HUD indicator shown when RESYNCING exceeds 250ms (Cloud Run cold start)
+│       │   ├── AssetManifest.ts                  # Loads external .png overrides from public/assets/manifest.json or falls back to ProceduralRoAtlas
+│       │   ├── ProceduralRoAtlas.ts              # Crisp pixel-art Canvas2D sprite sheets (RO Novice/Mage, Poring slimes, Jellopy/Potion/Card drops, tiles)
+│       │   ├── IsometricScene.ts                 # 45° RO camera (right-drag yaw orbit + wheel zoom), Prontera flagstone safe zone + fountain + emerald field
+│       │   ├── BillboardSprites.ts               # Nearest-filtered 2D sprite quads, drop shadows, under-feet green/pink HP bars, 60fps ambient breathing
+│       │   ├── CombatVfxLayer.ts                 # Cyan RO tile hover cursor, click move ripple, stacked arc damage numbers, overhead "Skill !!" callouts
+│       │   └── WakeChannelingOverlay.ts          # Classic RO cast bar & magic circle under feet when RESYNCING exceeds 250ms (Cloud Run cold start)
 │       ├── input/
 │       │   ├── GridPicker.ts                     # Raycast ground plane -> integer tile (0..127, 0..127) & entity hit-testing
 │       │   └── SkillHotkeyBar.ts                 # F1-F3 numeric bindings (slotId 0..2, skillId 1..3, cooldownTicks)
 │       └── ui/
-│           └── HudController.ts                  # HP/SP bars, cooldown tick counters, safe-zone badge, Ghost/Duplicate-Session status banners
+│           ├── RoTheme.css                       # Classic RO steel-blue (#7B96C4->#4A669C) & pearl-white (#F4F6FA) beveled floating windows
+│           └── HudController.ts                  # RO Basic Info window, F1-F3 Shortcut Bar, corner Mini-Map, Inventory drawer, & translucent Chat/Combat Log
 │
 ├── infra/                                        # [T4: worker-infra] Track 5 — Container, Cloud Run single-channel config, Firestore security
 │   ├── Dockerfile                                # Multi-stage node:22-alpine build -> non-root runtime serving static + /ws on $PORT (8080)
@@ -260,6 +267,17 @@ export interface IGhostServerParkCoordinator {
 - Document path: `characters/{uid}` (integer fields only except display label: `tx`, `ty`, `hp`, `maxHp`, `sp`, `maxSp`, `level`, `exp`, `invSlots: number[]` packed as `(itemId << 16) | qty`, `updatedAtMs`).
 - Server Admin SDK is the **sole writer**. Client SDK has `allow read: if request.auth != null && request.auth.uid == uid; allow write: if false;` on `/characters/{uid}` and `allow read, write: if false;` on `/drops/{dropId}` and `/{document=**}`.
 
+#### E. Ragnarok Online (RO) Initial Visual & Classic UI Contract (`client/src/render/**`, `client/src/ui/**`)
+
+Phase 1 must be **immediately visual and playable in a classic Ragnarok Online aesthetic** with zero external binary asset failures, while allowing drop-in `.png` replacements later without code changes:
+- **Hot-Swappable `AssetManifest.ts`**: Resolves every texture key (`player_novice`, `monster_poring`, `drop_jellopy`, `drop_potion`, `drop_card`, `tile_prontera_stone`, `tile_prt_grass`, `skill_icons`) against `public/assets/manifest.json`; any null/missing URL automatically generates a crisp nearest-filtered (`THREE.NearestFilter`) pixel-art sprite sheet in `ProceduralRoAtlas.ts`.
+- **3D Diorama Map (`IsometricScene.ts`)**: `45°` isometric tilt with classic RO right-mouse-drag horizontal yaw orbit and wheel zoom; central Safe Zone `[48..79, 48..79]` rendered as warm sandstone Prontera plaza flagstones with a 3D fountain centerpiece at `(64, 64)` and glowing safe-zone gate pillars; outer hunting field `[0..127, 0..127]` rendered as sunlit emerald checkerboard meadow tiles with dirt roads, raised cliff borders, and drifting sunlit pollen particles.
+- **2D Billboard Sprites & Combat Feedback (`BillboardSprites.ts`, `CombatVfxLayer.ts`)**: Chibi RO-proportioned character billboards (1px dark pixel outline, ground shadow ellipse, 8-dir facing, idle breathing, 4-frame walk bob, cast pose, hit flash) and bouncy pink droplet Poring monsters; translucent **cyan tile hover cursor** snapping to `(tx, ty)`, classic RO **under-feet green/pink HP bar** on damaged entities, overhead `"Soul Bolt !!"` / `"First Aid !!"` / `"Magnum Break !!"` cast banner, and arc-popping stacked damage/heal digits (`WakeChannelingOverlay.ts` renders an RO ground magic circle + green overhead cast bar during `>250ms` cold-start wake).
+- **Classic RO Windowed UI Skin (`RoTheme.css`, `HudController.ts`)**: Early-2000s RO pearl-white (`#F4F6FA`) floating windows with steel-blue glossy gradient titlebars (`#7B96C4 → #4A669C`), crisp `1px #2B3A55` borders, and `11px` Tahoma/Verdana typography:
+  1. **Basic Info Window** (top-left): Name, `Lv.1 Novice`, HP/SP bars + exact numbers, coords `(tx, ty)` + Safe/Field badge, and live session pill (`ACTIVE`, `GHOST IDLE · 0 COST`, `CHANNELING...`).
+  2. **F1–F3 Skill Shortcut Bar**: Classic RO slot frame showing `F1` Soul Bolt, `F2` First Aid, `F3` Magnum Break icons, SP cost, and clockwise dark cooldown sweep synced to integer `readyAtTick`.
+  3. **Corner Mini-Map** (`128x128` 2D canvas showing safe-zone square, white player dot, red monster dots in AOI), **Inventory Mini-Window** (`Alt+E` toggle), and **Bottom-Left Translucent Combat/System Chat Box**.
+
 ---
 
 ## 2. Ordered Task DAG with File Ownership per Worker
@@ -293,7 +311,7 @@ export interface IGhostServerParkCoordinator {
 | **T0** | 0 | `worker-shared` | *None* | `package.json`<br>`tsconfig.base.json`<br>`.gitignore`<br>`shared/**` | Implement numeric `as const` enums (`0..3` states, `4000..4005` close codes), `128x128` grid/safe-zone bitmask & Chebyshev math, `uint32` tick cooldown math, `SKILL_SLOTS`, slice-safe `BinaryView`, all `0x01..0x07` & `0x81..0x8A` binary codecs, and `GhostContracts.ts`.<br>**Gate:** `npm install && npm --workspace @rpg/shared run build` exits `0`. |
 | **T1** | 1 | `worker-ghost` | `T0` | `ghost/**` | Implement `GhostIdleController` (180s inactivity timer, `S2C_GHOST_PARK_DEFERRED` countdown auto-retry, freeze trigger, `>250ms` cold-start channeling trigger, `QueuedActionBuffer` single-action latch & stale-entity validation on wake) and `GhostParkCoordinator` (`100`-tick combat-tag check, Firestore flush-before-ACK guarantee, `4000` close, `30`-tick wake grace). Imports `@rpg/shared` only.<br>**Gate:** `npm --workspace @rpg/ghost run build` exits `0`. |
 | **T2** | 1 | `worker-server` | `T0` | `server/package.json`<br>`server/tsconfig.json`<br>`server/src/config/**`<br>`server/src/auth/**`<br>`server/src/world/**`<br>`server/src/net/**`<br>`server/src/persistence/**` | Implement drift-compensated `100ms` (10 Hz) `TickLoop`, SoA `PlayerPool` (`200` cap), `MonsterPool` (`128` field monsters), `DropPool` (`100`-tick killer lock / `300`-tick despawn), `16x16` `SpatialHashGrid` AOI delta broadcaster, `CombatSystem` (safe-zone offensive skill/aggro block, range/cooldown/SP checks, `0 HP` -> Town `(64,64)` at `50% HP`, `graceUntilTick` untargetability), `WsGateway` (`perMessageDeflate: false`, `maxPayload: 4096`, `4002` cap, `4004` old-tab kick, `45m` `C2S_RENEW_AUTH` atomic socket swap + `4001` old-socket retirement), `StaticFileHandler`, and `FirestoreWriteCoalescer` (idle/disconnect/rare-drop/`SIGTERM` `WriteBatch`). Imports `@rpg/shared` (`IGhostServerParkCoordinator`), `ws`, `firebase-admin`.<br>**Gate:** `npm --workspace @rpg/server run typecheck` exits `0`. |
-| **T3** | 1 | `worker-client` | `T0` | `client/package.json`<br>`client/tsconfig.json`<br>`client/vite.config.ts`<br>`client/src/auth/**`<br>`client/src/net/**`<br>`client/src/render/**`<br>`client/src/input/**`<br>`client/src/ui/**` | Implement `FirebaseClientAuth` (Google + Anonymous Sign-In), `WsTransport` (binary `arraybuffer`, `45m` dual-socket `C2S_RENEW_AUTH` make-before-break swap, `1000..5000ms` jittered reconnect on abnormal/`4003` close, hard suppression on `4000/4001/4002/4004/4005`), `WorldStateStore` (frozen neighbor snapshot mode), Three.js `IsometricScene` + `BillboardSprites` (60fps local ambient animations while frozen), `WakeChannelingOverlay`, `GridPicker` click-to-move, `SkillHotkeyBar` (`F1`–`F3` bound to `slotId 0..2`), and `HudController`. Imports `@rpg/shared` (`IGhostClientController`), `three`, `firebase`.<br>**Gate:** `npm --workspace @rpg/client run typecheck` exits `0`. |
+| **T3** | 1 | `worker-client` | `T0` | `client/package.json`<br>`client/tsconfig.json`<br>`client/vite.config.ts`<br>`client/public/**`<br>`client/src/auth/**`<br>`client/src/net/**`<br>`client/src/render/**`<br>`client/src/input/**`<br>`client/src/ui/**` | Implement `FirebaseClientAuth` (RO login box: Google + Anonymous Guest), `WsTransport` (binary `arraybuffer`, `45m` dual-socket swap, `1000..5000ms` jittered reconnect, terminal close suppression), `WorldStateStore` (freeze latch), `AssetManifest` + `ProceduralRoAtlas` (swappable pixel-art RO Novice, Poring, drops, tiles), Three.js `IsometricScene` (right-drag yaw orbit, Prontera plaza + emerald field), `BillboardSprites` (under-feet HP bars, 60fps ambient breathing), `CombatVfxLayer` (cyan tile cursor, arc damage digits, `"Skill !!"` callouts), `WakeChannelingOverlay` (RO magic circle + cast bar), `GridPicker`, `SkillHotkeyBar` (`F1`–`F3`), and `RoTheme.css` + `HudController` (Basic Info, Shortcut Bar, Mini-Map, Inventory, Combat Log).<br>**Gate:** `npm --workspace @rpg/client run typecheck` exits `0`. |
 | **T4** | 1 | `worker-infra` | `T0` | `infra/**` | Implement multi-stage `infra/Dockerfile` (`node:22-alpine`, non-root user, `$PORT=8080`), `infra/cloudrun.service.yaml` (`minScale: "0"`, `maxScale: "1"`, `containerConcurrency: 1000`, `timeoutSeconds: 3600`, `cpu-throttling: "true"`), `infra/deploy-cloudrun.sh` (`--session-affinity`), and strict `infra/firestore.rules` denying all client writes to `characters`, `inventory`, and `drops`.<br>**Gate:** YAML/Dockerfile lint & Firestore rule syntax check pass. |
 | **T5** | 2 | `worker-integrator` | `T1, T2, T3, T4` | `server/src/index.ts`<br>`client/src/main.ts`<br>`client/index.html`<br>`tests/**` | Wire `GhostParkCoordinator` into `server/src/index.ts` and `GhostIdleController` into `client/src/main.ts`; build full workspace + Vite static bundle; execute all automated binary, Ghost-Idle, WebSocket loop, and static AST/grep acceptance suites.<br>**Gate:** `npm run build && npm test && node tests/static-hotloop-audit.mjs` exits `0`. |
 
