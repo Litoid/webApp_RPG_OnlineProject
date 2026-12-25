@@ -97,8 +97,9 @@ export class StaticFileHandler {
     }
 
     const ext = path.extname(candidate).toLowerCase();
-    const isMutableAsset = ext === '.html' || ext === '.js' || ext === '.css';
-    const cacheHeader = isMutableAsset ? 'no-cache' : 'public, max-age=31536000, immutable';
+    const cacheHeader = ext === '.html'
+      ? 'no-store'
+      : (ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=31536000, immutable');
     res.writeHead(200, {
       'Content-Type': getMimeType(ext),
       'Cache-Control': cacheHeader,

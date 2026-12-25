@@ -195,6 +195,7 @@ async function bootstrap(): Promise<void> {
   hud.setItemIcons(buildAllItemIcons(assets));
   hud.setMuted(sound.isMuted());
   hud.mount(hudLayer);
+  document.getElementById('boot-fallback')?.remove();
 
   const wasd = new WasdController({
     onMoveVector: (dx, dy) => {

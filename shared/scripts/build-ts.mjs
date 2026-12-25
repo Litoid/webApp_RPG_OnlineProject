@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/scripts/build-ts.mjs
 import {
   cpSync,
   existsSync,
@@ -12,9 +13,12 @@ import {
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
+// ===== BUILD CONFIGURATION =====
 const WORKSPACE_NAMES = ['shared', 'ghost', 'server', 'client'];
+const CLIENT_ASSET_VERSION = 'p3v2';
 
-function collectTsFiles(dir, out) {
+// ===== FILE COLLECTION & REWRITING =====
+function collectFilesByExt(dir, ext, out) {
   if (!existsSync(dir)) {
     return;
   }
@@ -22,8 +26,8 @@ function collectTsFiles(dir, out) {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      collectTsFiles(full, out);
-    } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      collectFilesByExt(full, ext, out);
+    } else if (entry.isFile() && entry.name.endsWith(ext) && !entry.name.endsWith('.d.ts')) {
       out.push(full);
     }
   }
@@ -35,6 +39,40 @@ function rewriteTsImportSpecifiers(code) {
     .replace(/(import\s+['"][^'"]+)\.ts(['"])/g, '$1.js$2');
 }
 
+function appendVersionToJsImports(code, version) {
+  return code
+    .replace(/(from\s+['"]\.[^'"]+\.js)(?:\?[^'"]*)?(['"])/g, `$1?v=${version}$2`)
+    .replace(/(import\s+['"]\.[^'"]+\.js)(?:\?[^'"]*)?(['"])/g, `$1?v=${version}$2`);
+}
+
+function versionClientDistImports(distDir, version) {
+  const jsFiles = [];
+  collectFilesByExt(distDir, '.js', jsFiles);
+  for (const file of jsFiles) {
+    const raw = readFileSync(file, 'utf8');
+    const rewritten = appendVersionToJsImports(raw, version);
+    if (rewritten !== raw) {
+      writeFileSync(file, rewritten, 'utf8');
+    }
+  }
+  const indexPath = join(distDir, 'index.html');
+  if (existsSync(indexPath)) {
+    const html = readFileSync(indexPath, 'utf8')
+      .replace(/(\.\/(?:vendor\/@rpg\/(?:shared|ghost)\/index|main)\.js)(?:\?[^"']*)?/g, `$1?v=${version}`)
+      .replace(/(\.\/ui\/[A-Za-z0-9_-]+\.css)(?:\?[^"']*)?/g, `$1?v=${version}`);
+    writeFileSync(indexPath, html, 'utf8');
+  }
+  const themeCss = join(distDir, 'ui', 'RoTheme.css');
+  if (existsSync(themeCss)) {
+    const css = readFileSync(themeCss, 'utf8').replace(
+      /(@import\s+['"]\.\/SparkWindows\.css)(?:\?[^'"]*)?(['"])/g,
+      `$1?v=${version}$2`,
+    );
+    writeFileSync(themeCss, css, 'utf8');
+  }
+}
+
+// ===== WORKSPACE SYMLINKS & CLIENT ASSETS =====
 function ensureWorkspaceSymlinks(repoRoot) {
   const scopeDir = join(repoRoot, 'node_modules', '@rpg');
   mkdirSync(scopeDir, { recursive: true });
@@ -59,6 +97,7 @@ function ensureWorkspaceSymlinks(repoRoot) {
         lstatSync(linkPath);
         rmSync(linkPath, { recursive: true, force: true });
       } catch {
+        // symlink target missing; recreate cleanly
       }
     }
     symlinkSync(target, linkPath, 'dir');
@@ -96,8 +135,10 @@ function copyClientAssets(repoRoot, clientDir, distDir) {
     mkdirSync(vendorGhost, { recursive: true });
     cpSync(ghostDist, vendorGhost, { recursive: true });
   }
+  versionClientDistImports(distDir, CLIENT_ASSET_VERSION);
 }
 
+// ===== MAIN ENTRY =====
 const args = process.argv.slice(2);
 const checkOnly = args.includes('--check');
 const targetArg = args.find((arg) => !arg.startsWith('--'));
@@ -116,7 +157,7 @@ if (!checkOnly) {
 }
 
 const files = [];
-collectTsFiles(srcDir, files);
+collectFilesByExt(srcDir, '.ts', files);
 
 for (const file of files) {
   const source = readFileSync(file, 'utf8');

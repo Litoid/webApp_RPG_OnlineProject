@@ -9,13 +9,13 @@
     />
     <title>Starfields Online</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6' fill='%23ff88aa' stroke='%232b3a55' stroke-width='1.5'/%3E%3Ccircle cx='6' cy='8' r='1' fill='%232b3a55'/%3E%3Ccircle cx='10' cy='8' r='1' fill='%232b3a55'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="./ui/RoTheme.css?v=p3" />
-    <link rel="stylesheet" href="./ui/SparkWindows.css?v=p3" />
+    <link rel="stylesheet" href="./ui/SparkWindows.css?v=p3v2" />
+    <link rel="stylesheet" href="./ui/RoTheme.css?v=p3v2" />
     <script type="importmap">
       {
         "imports": {
-          "@rpg/shared": "./vendor/@rpg/shared/index.js",
-          "@rpg/ghost": "./vendor/@rpg/ghost/index.js"
+          "@rpg/shared": "./vendor/@rpg/shared/index.js?v=p3v2",
+          "@rpg/ghost": "./vendor/@rpg/ghost/index.js?v=p3v2"
         }
       }
     </script>
@@ -24,7 +24,19 @@
     <div id="game-root">
       <canvas id="game-canvas"></canvas>
       <div id="hud-layer"></div>
+      <div id="boot-fallback" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#9fb2e8;font:600 13px system-ui,sans-serif;pointer-events:none;z-index:5;">
+        Loading Starfields Online...
+      </div>
     </div>
-    <script type="module" src="./main.js?v=p3"></script>
+    <script>
+      window.addEventListener('error', function (ev) {
+        var el = document.getElementById('boot-fallback');
+        if (el) {
+          el.style.pointerEvents = 'auto';
+          el.innerHTML = '<div style="background:#131736;border:1px solid #ff6b81;padding:16px;border-radius:12px;max-width:320px;text-align:center;color:#ffe6ea;"><b>Boot Error</b><div style="font-size:11px;margin:8px 0;word-break:break-word;">' + String(ev.message || 'Module load failed') + '</div><button onclick="location.reload()" style="padding:6px 14px;border-radius:8px;border:0;background:#6d5ce6;color:#fff;font-weight:700;">Reload</button></div>';
+        }
+      });
+    </script>
+    <script type="module" src="./main.js?v=p3v2"></script>
   </body>
 </html>
