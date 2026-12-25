@@ -1,18 +1,20 @@
-# Project Context: <Project Name>
+# Project Context: Starfields Online (`webApp_RPG_OnlineProject`)
 
 ## Core Objective & Strict Scope
-<1–2 sentences describing what this tool/package does and its current phase.>
+3D isometric Ragnarok Online-inspired browser RPG (`shared`, `ghost`, `server`, `client` monorepo) deployed to Cloud Run with Firebase/Firestore persistence, Ghost-Idle lifecycle, and mobile-first UI.
 - **Folder Boundary:** Confine all reads and edits strictly to this repository root. Never modify external host project files outside authorized targets.
-- **Inherited Standards:** Auto-loaded via the registered `aliengraphs-studio` local plugin (`rules/AGENTS.md`, glob-scoped `rules/stack-*.md`, and `skills/visual-qa`) with canonical `--ag-*` tokens compiled from HQ `brand/tokens.json`.
+- **Inherited Standards:** Local desktop auto-loads `aliengraphs-studio`; Mobile Cloud auto-loads `~/.gemini/skills/litoid-dev-preferences/SKILL.md` (modularity `<= 400L`, `// made by alienGraphs | ...` file header + `// =====` section banners, `gemini-helium-medium` workers, branch + PR gates).
 
 ## Project-Specific Overrides & Guardrails
-- <e.g., Branch isolation rules, MCP enabled/disabled, or runtime constraints.>
+- Always work on a scoped feature branch (`feat/...`, `fix/...`, `chore/...`) and open a PR; never push unverified commits directly to `main`.
+- Keep all files `<= 400` lines, `0 CRLF`, and mobile-first (`390×844` portrait + `1280×720` desktop).
 
 ## Verification Harness
-- **Build / Compile:** `<exact command>`
-- **Tests:** `<exact command>`
-- **Performance (if applicable):** `<exact benchmark command>`
+- **Build / Compile:** `npm run build`
+- **Typecheck:** `npm run typecheck`
+- **Tests:** `npm test`
+- **Static Hot-Loop Audit:** `npm run audit:static`
 
 ## Cloud & Local Skill Sync
-- **Local Desktop:** Auto-loads `D:\alienGraphs\Labs\plugins\aliengraphs-studio` (zero `../../` rule imports in this file).
-- **Mobile Cloud (Remote Agents):** Auto-loads account-wide Personal Skill `~/.gemini/skills/litoid-dev-preferences/SKILL.md` plus this repo's `GEMINI.md` and optional `.agents/skills/*/SKILL.md` overrides. Keep all repo-specific overrides self-contained inside this repository.
+- **Local Desktop:** Auto-loads `D:\alienGraphs\Labs\plugins\aliengraphs-studio` (zero parent-folder rule imports in this file).
+- **Mobile Cloud (Remote Agents):** Auto-loads account-wide Personal Skill `~/.gemini/skills/litoid-dev-preferences/SKILL.md` plus this repo's `GEMINI.md` and `.agents/skills/repo-cloud-context/SKILL.md`.
