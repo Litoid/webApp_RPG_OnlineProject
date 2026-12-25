@@ -1,22 +1,52 @@
 import {
+  ENTITY_ANIM_STATE,
   ITEM_ID,
   MONSTER_ARCHETYPE,
 } from '@rpg/shared';
+import { paintNoviceDirFrame } from './ProceduralCharacters.js';
+import { paintSlimeDirFrame } from './ProceduralMonsters.js';
 import {
   paintDropSprite,
-  paintNoviceFrame,
   paintSkillIcon,
-  paintSlimeSprite,
 } from './ProceduralSprites.js';
+import type { BaseDir5 } from './SpriteDirections.js';
 
 export type SpriteSource = HTMLCanvasElement | HTMLImageElement;
 
+const BASE_DIRS: readonly BaseDir5[] = [0, 1, 2, 3, 4];
+
+const PLAYER_STATES: readonly number[] = [
+  ENTITY_ANIM_STATE.IDLE,
+  ENTITY_ANIM_STATE.WALK,
+  ENTITY_ANIM_STATE.CAST,
+  ENTITY_ANIM_STATE.ATTACK,
+  ENTITY_ANIM_STATE.HIT,
+  ENTITY_ANIM_STATE.DEAD,
+];
+
+const MONSTER_STATES: readonly number[] = [
+  ENTITY_ANIM_STATE.IDLE,
+  ENTITY_ANIM_STATE.WALK,
+  ENTITY_ANIM_STATE.ATTACK,
+  ENTITY_ANIM_STATE.HIT,
+  ENTITY_ANIM_STATE.DEAD,
+];
+
+function stateFrameCount(animState: number): number {
+  if (animState === ENTITY_ANIM_STATE.WALK) {
+    return 4;
+  }
+  return 1;
+}
+
+function monsterFrameCount(animState: number): number {
+  if (animState === ENTITY_ANIM_STATE.IDLE || animState === ENTITY_ANIM_STATE.WALK) {
+    return 2;
+  }
+  return 1;
+}
+
 export class ProceduralRoAtlas {
-  readonly noviceFront: readonly HTMLCanvasElement[];
-  readonly noviceBack: readonly HTMLCanvasElement[];
-  readonly poringFrames: readonly HTMLCanvasElement[];
-  readonly dropsFrames: readonly HTMLCanvasElement[];
-  readonly poporingFrames: readonly HTMLCanvasElement[];
   readonly dropJellopy: HTMLCanvasElement;
   readonly dropPotion: HTMLCanvasElement;
   readonly dropCard: HTMLCanvasElement;
@@ -25,31 +55,42 @@ export class ProceduralRoAtlas {
   readonly skillMagnumBreak: HTMLCanvasElement;
   readonly skillDataUrls: readonly string[];
 
+  private readonly playerFrames: Map<number, HTMLCanvasElement> = new Map();
+  private readonly monsterFrames: Map<number, HTMLCanvasElement> = new Map();
+
   constructor() {
-    this.noviceFront = [
-      paintNoviceFrame(0, false),
-      paintNoviceFrame(1, false),
-      paintNoviceFrame(2, false),
-      paintNoviceFrame(3, false),
+    for (let di = 0; di < BASE_DIRS.length; di++) {
+      const dir5 = BASE_DIRS[di]!;
+      for (let si = 0; si < PLAYER_STATES.length; si++) {
+        const state = PLAYER_STATES[si]!;
+        const frames = stateFrameCount(state);
+        for (let f = 0; f < frames; f++) {
+          const key = (dir5 << 8) | (state << 4) | f;
+          this.playerFrames.set(key, paintNoviceDirFrame(dir5, state, f));
+        }
+      }
+    }
+
+    const archetypes = [
+      MONSTER_ARCHETYPE.PORING,
+      MONSTER_ARCHETYPE.DROPS,
+      MONSTER_ARCHETYPE.POPORING,
     ];
-    this.noviceBack = [
-      paintNoviceFrame(0, true),
-      paintNoviceFrame(1, true),
-      paintNoviceFrame(2, true),
-      paintNoviceFrame(3, true),
-    ];
-    this.poringFrames = [
-      paintSlimeSprite('#ff96b8', '#ffc4d7', '#e36491', '#5a223a', 0),
-      paintSlimeSprite('#ff96b8', '#ffc4d7', '#e36491', '#5a223a', 1),
-    ];
-    this.dropsFrames = [
-      paintSlimeSprite('#ffaa55', '#ffd29e', '#de7628', '#5c2d12', 0),
-      paintSlimeSprite('#ffaa55', '#ffd29e', '#de7628', '#5c2d12', 1),
-    ];
-    this.poporingFrames = [
-      paintSlimeSprite('#67d982', '#a8f2b8', '#3ba857', '#1b4f2b', 0),
-      paintSlimeSprite('#67d982', '#a8f2b8', '#3ba857', '#1b4f2b', 1),
-    ];
+    for (let ai = 0; ai < archetypes.length; ai++) {
+      const arch = archetypes[ai]!;
+      for (let di = 0; di < BASE_DIRS.length; di++) {
+        const dir5 = BASE_DIRS[di]!;
+        for (let si = 0; si < MONSTER_STATES.length; si++) {
+          const state = MONSTER_STATES[si]!;
+          const frames = monsterFrameCount(state);
+          for (let f = 0; f < frames; f++) {
+            const key = (arch << 12) | (dir5 << 8) | (state << 4) | f;
+            this.monsterFrames.set(key, paintSlimeDirFrame(arch, dir5, state, f));
+          }
+        }
+      }
+    }
+
     this.dropJellopy = paintDropSprite(ITEM_ID.JELLOPY);
     this.dropPotion = paintDropSprite(ITEM_ID.RED_POTION);
     this.dropCard = paintDropSprite(ITEM_ID.GOLDEN_PORING_CARD);
@@ -63,15 +104,43 @@ export class ProceduralRoAtlas {
     ];
   }
 
-  getMonsterFrame(archetype: number, frameIdx: number): HTMLCanvasElement {
-    const f = frameIdx & 1;
-    if (archetype === MONSTER_ARCHETYPE.DROPS) {
-      return this.dropsFrames[f] ?? this.dropsFrames[0]!;
-    }
-    if (archetype === MONSTER_ARCHETYPE.POPORING) {
-      return this.poporingFrames[f] ?? this.poporingFrames[0]!;
-    }
-    return this.poringFrames[f] ?? this.poringFrames[0]!;
+  getPlayerFrame(baseDir5: BaseDir5, animState: number, frameIdx: number): HTMLCanvasElement {
+    const normalizedState =
+      animState === ENTITY_ANIM_STATE.WALK ||
+      animState === ENTITY_ANIM_STATE.CAST ||
+      animState === ENTITY_ANIM_STATE.ATTACK ||
+      animState === ENTITY_ANIM_STATE.HIT ||
+      animState === ENTITY_ANIM_STATE.DEAD
+        ? animState
+        : ENTITY_ANIM_STATE.IDLE;
+    const f = normalizedState === ENTITY_ANIM_STATE.WALK ? frameIdx & 3 : 0;
+    const key = (baseDir5 << 8) | (normalizedState << 4) | f;
+    return this.playerFrames.get(key) ?? this.playerFrames.get(0)!;
+  }
+
+  getMonsterFrame(
+    archetype: number,
+    baseDir5: BaseDir5 = 0,
+    animState: number = ENTITY_ANIM_STATE.IDLE,
+    frameIdx = 0,
+  ): HTMLCanvasElement {
+    const arch =
+      archetype === MONSTER_ARCHETYPE.DROPS || archetype === MONSTER_ARCHETYPE.POPORING
+        ? archetype
+        : MONSTER_ARCHETYPE.PORING;
+    const normalizedState =
+      animState === ENTITY_ANIM_STATE.WALK ||
+      animState === ENTITY_ANIM_STATE.ATTACK ||
+      animState === ENTITY_ANIM_STATE.HIT ||
+      animState === ENTITY_ANIM_STATE.DEAD
+        ? animState
+        : ENTITY_ANIM_STATE.IDLE;
+    const f =
+      normalizedState === ENTITY_ANIM_STATE.IDLE || normalizedState === ENTITY_ANIM_STATE.WALK
+        ? frameIdx & 1
+        : 0;
+    const key = (arch << 12) | (baseDir5 << 8) | (normalizedState << 4) | f;
+    return this.monsterFrames.get(key) ?? this.monsterFrames.get(arch << 12)!;
   }
 
   getDropSprite(itemId: number): HTMLCanvasElement {
@@ -82,6 +151,16 @@ export class ProceduralRoAtlas {
       return this.dropCard;
     }
     return this.dropJellopy;
+  }
+
+  getSkillSprite(slotId: number): HTMLCanvasElement {
+    if (slotId === 1) {
+      return this.skillFirstAid;
+    }
+    if (slotId === 2) {
+      return this.skillMagnumBreak;
+    }
+    return this.skillSoulBolt;
   }
 
   getSkillDataUrl(slotId: number): string {

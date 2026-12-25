@@ -7,6 +7,7 @@ import {
   encodeS2CPong,
   encodeS2CRenewAck,
   encodeS2CSkillResult,
+  encodeS2CVitalsSync,
   encodeS2CWelcome,
   type S2CWelcomePacket,
 } from '@rpg/shared';
@@ -38,6 +39,38 @@ export class PacketSender {
   sendPong(conn: WsConnection, clientTimeLowMs: number, tick: number): void {
     const len = encodeS2CPong(this.txBuf, clientTimeLowMs, tick);
     conn.sendBinary(this.txBuf.subarray(0, len));
+  }
+
+  sendVitalsSync(
+    socket: WsConnection,
+    hp: number,
+    maxHp: number,
+    sp: number,
+    maxSp: number,
+    level: number,
+    exp: number,
+  ): void {
+    if (!socket.isOpen()) {
+      return;
+    }
+    const len = encodeS2CVitalsSync(this.txBuf, { hp, maxHp, sp, maxSp, level, exp });
+    socket.sendBinary(this.txBuf.subarray(0, len));
+  }
+
+  sendVitalsSyncForSlot(slotIndex: number): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) {
+      return;
+    }
+    this.sendVitalsSync(
+      sock,
+      this.players.hp[slotIndex] ?? 0,
+      this.players.maxHp[slotIndex] ?? 0,
+      this.players.sp[slotIndex] ?? 0,
+      this.players.maxSp[slotIndex] ?? 0,
+      this.players.level[slotIndex] ?? 1,
+      this.players.exp[slotIndex] ?? 0,
+    );
   }
 
   sendParkDeferred(slotIndex: number, serverTick: number, retryAfterTicks: number): void {

@@ -16,12 +16,13 @@ import {
   type QueuedPlayerAction,
   type SessionStateCode,
 } from '@rpg/shared';
-import { DropPool } from '../server/src/world/DropPool.ts';
-import { MonsterPool } from '../server/src/world/MonsterPool.ts';
-import { PlayerPool } from '../server/src/world/PlayerPool.ts';
-import { SpatialHashGrid } from '../server/src/world/SpatialHashGrid.ts';
-import { CombatSystem, type CombatCallbacks } from '../server/src/world/CombatSystem.ts';
-import { SessionRegistry } from '../server/src/net/SessionRegistry.ts';
+import { DropPool } from '../server/dist/world/DropPool.js';
+import { MonsterPool } from '../server/dist/world/MonsterPool.js';
+import { PlayerPool } from '../server/dist/world/PlayerPool.js';
+import { SpatialHashGrid } from '../server/dist/world/SpatialHashGrid.js';
+import { CombatSystem } from '../server/dist/world/CombatSystem.js';
+import type { CombatCallbacks } from '../server/src/world/CombatSystem.ts';
+import { SessionRegistry } from '../server/dist/net/SessionRegistry.js';
 
 function createFakeHost(initialEntities: number[]): {
   host: IGhostClientHost;

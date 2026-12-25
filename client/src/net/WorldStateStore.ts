@@ -1,11 +1,13 @@
 import {
   BASE_PLAYER_MAX_HP,
   BASE_PLAYER_MAX_SP,
+  COMBAT_EVENT_FLAG_BITS,
   MAX_INVENTORY_SLOTS,
   TOWN_SPAWN_TX,
   TOWN_SPAWN_TY,
   type EntityRecord,
   type InventoryEntry,
+  type S2CVitalsSyncPacket,
 } from '@rpg/shared';
 
 export const MAX_CLIENT_ENTITIES = 600;
@@ -38,8 +40,12 @@ export class WorldStateStore {
   selfMaxHp = BASE_PLAYER_MAX_HP;
   selfSp = BASE_PLAYER_MAX_SP;
   selfMaxSp = BASE_PLAYER_MAX_SP;
+  selfLevel = 1;
+  selfExp = 0;
   selfTx = TOWN_SPAWN_TX;
   selfTy = TOWN_SPAWN_TY;
+  playerDead = false;
+  deathAtMs = 0;
   lastServerTick = 0;
   graceUntilTick = 0;
   selectedTargetId = 0;
@@ -111,6 +117,28 @@ export class WorldStateStore {
     this.selfSp = sp;
     this.selfMaxSp = maxSp;
     this.graceUntilTick = (tick + graceTicks) >>> 0;
+    if (hp > 0) {
+      this.playerDead = false;
+      this.deathAtMs = 0;
+    } else if (!this.playerDead) {
+      this.playerDead = true;
+      this.deathAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  }
+
+  applyVitalsSync(pkt: S2CVitalsSyncPacket): void {
+    this.selfHp = pkt.hp;
+    this.selfMaxHp = pkt.maxHp > 0 ? pkt.maxHp : this.selfMaxHp;
+    this.selfSp = pkt.sp;
+    this.selfMaxSp = pkt.maxSp > 0 ? pkt.maxSp : this.selfMaxSp;
+    if (pkt.level > 0) {
+      this.selfLevel = pkt.level;
+    }
+    this.selfExp = pkt.exp >>> 0;
+    if (pkt.hp > 0 && this.playerDead) {
+      this.playerDead = false;
+      this.deathAtMs = 0;
+    }
   }
 
   applyFullSnapshot(tick: number, records: readonly EntityRecord[]): void {
@@ -229,7 +257,7 @@ export class WorldStateStore {
     }
   }
 
-  applyCombatEvent(dstId: number, hpDelta: number, newHp: number, nowMs: number): void {
+  applyCombatEvent(dstId: number, hpDelta: number, newHp: number, nowMs: number, flags = 0): void {
     const ent = this.getEntityById(dstId);
     if (ent) {
       ent.hpOrQty = newHp;
@@ -239,6 +267,15 @@ export class WorldStateStore {
     }
     if (dstId === this.selfId) {
       this.selfHp = newHp;
+      if ((flags & COMBAT_EVENT_FLAG_BITS.PLAYER_DIED) !== 0) {
+        this.playerDead = true;
+        this.selfHp = 0;
+        this.deathAtMs = nowMs;
+      }
+      if ((flags & COMBAT_EVENT_FLAG_BITS.RESPAWNED_TOWN) !== 0) {
+        this.playerDead = false;
+        this.deathAtMs = 0;
+      }
     }
   }
 

@@ -8,8 +8,6 @@ import {
   SAFE_ZONE_MAX,
   SAFE_ZONE_MIN,
   SESSION_STATE,
-  TOWN_SPAWN_TX,
-  TOWN_SPAWN_TY,
   chebyshevDistance,
   clampTile,
   computeFacingDirection,
@@ -20,12 +18,12 @@ import {
 import type { PlayerPool } from './PlayerPool.js';
 
 export const MONSTER_ENTITY_ID_BASE = 1001;
-const AGGRO_RANGE_TILES = 5;
 const LEASH_RANGE_TILES = 12;
 const ATTACK_RANGE_TILES = 1;
 const ATTACK_COOLDOWN_TICKS = 15;
 const ROAM_COOLDOWN_TICKS = 12;
 const RESPAWN_TICKS = 80;
+const DEATH_ANIM_TICKS = 6;
 
 export type MonsterAttackEventCallback = (
   srcEntityId: number,
@@ -53,6 +51,7 @@ export class MonsterPool {
   readonly aggroPlayerSlot: Int16Array;
   readonly nextActionTick: Uint32Array;
   readonly respawnTick: Uint32Array;
+  readonly deathAnimUntilTick: Uint32Array;
   private rngState: number;
 
   constructor(capacity: number = MAX_MONSTERS) {
@@ -73,6 +72,7 @@ export class MonsterPool {
     this.aggroPlayerSlot = new Int16Array(capacity);
     this.nextActionTick = new Uint32Array(capacity);
     this.respawnTick = new Uint32Array(capacity);
+    this.deathAnimUntilTick = new Uint32Array(capacity);
     this.rngState = 0x517cc1b7;
 
     for (let i = 0; i < capacity; i++) {
@@ -144,6 +144,7 @@ export class MonsterPool {
       this.aggroPlayerSlot[i] = -1;
       this.nextActionTick[i] = (i % 10) + 2;
       this.respawnTick[i] = 0;
+      this.deathAnimUntilTick[i] = 0;
     }
   }
 
@@ -158,11 +159,29 @@ export class MonsterPool {
     return idx;
   }
 
+  setAggro(monsterIdx: number, attackerSlot: number): void {
+    if (monsterIdx < 0 || monsterIdx >= this.capacity) {
+      return;
+    }
+    if ((this.active[monsterIdx] ?? 0) === 1 && (this.alive[monsterIdx] ?? 0) === 1) {
+      this.aggroPlayerSlot[monsterIdx] = attackerSlot;
+    }
+  }
+
+  clearAggroForPlayer(playerSlot: number): void {
+    for (let i = 0; i < this.capacity; i++) {
+      if ((this.aggroPlayerSlot[i] ?? -1) === playerSlot) {
+        this.aggroPlayerSlot[i] = -1;
+      }
+    }
+  }
+
   killMonster(idx: number, currentTick: number): void {
     this.alive[idx] = 0;
     this.hp[idx] = 0;
     this.animState[idx] = ENTITY_ANIM_STATE.DEAD;
     this.aggroPlayerSlot[idx] = -1;
+    this.deathAnimUntilTick[idx] = (currentTick + DEATH_ANIM_TICKS) >>> 0;
     this.respawnTick[idx] = (currentTick + RESPAWN_TICKS) >>> 0;
   }
 
@@ -183,6 +202,7 @@ export class MonsterPool {
           this.hp[i] = this.maxHp[i] ?? 60;
           this.animState[i] = ENTITY_ANIM_STATE.IDLE;
           this.aggroPlayerSlot[i] = -1;
+          this.deathAnimUntilTick[i] = 0;
           this.nextActionTick[i] = (currentTick + 10) >>> 0;
         }
         continue;
@@ -199,21 +219,18 @@ export class MonsterPool {
       let targetSlot = this.aggroPlayerSlot[i] ?? -1;
 
       if (targetSlot >= 0) {
+        const graceUntil = players.wakeGraceUntilTick[targetSlot] ?? 0;
         const valid =
           (players.active[targetSlot] ?? 0) === 1 &&
           (players.state[targetSlot] ?? 0) === SESSION_STATE.ACTIVE &&
+          (players.dead[targetSlot] ?? 0) === 0 &&
           !isInSafeZone(players.tx[targetSlot] ?? 0, players.ty[targetSlot] ?? 0) &&
-          !((players.wakeGraceUntilTick[targetSlot] ?? 0) > currentTick) &&
+          !(graceUntil > 0 && !isTickReached(currentTick, graceUntil)) &&
           chebyshevDistance(mx, my, hx, hy) <= LEASH_RANGE_TILES;
         if (!valid) {
           targetSlot = -1;
           this.aggroPlayerSlot[i] = -1;
         }
-      }
-
-      if (targetSlot < 0) {
-        targetSlot = this.findAggroTarget(mx, my, currentTick, players);
-        this.aggroPlayerSlot[i] = targetSlot;
       }
 
       if (targetSlot >= 0) {
@@ -227,16 +244,17 @@ export class MonsterPool {
           let flags: number = COMBAT_EVENT_FLAG_BITS.COMBAT_TAGGED;
           players.lastCombatTick[targetSlot] = currentTick >>> 0;
           if (nextHp <= 0) {
-            nextHp = Math.max(1, Math.floor((players.maxHp[targetSlot] ?? 100) / 2));
-            players.tx[targetSlot] = TOWN_SPAWN_TX;
-            players.ty[targetSlot] = TOWN_SPAWN_TY;
-            players.targetTx[targetSlot] = TOWN_SPAWN_TX;
-            players.targetTy[targetSlot] = TOWN_SPAWN_TY;
-            flags |= COMBAT_EVENT_FLAG_BITS.RESPAWNED_TOWN;
+            nextHp = 0;
+            players.dead[targetSlot] = 1;
+            players.deathTick[targetSlot] = currentTick >>> 0;
+            players.castCompleteTick[targetSlot] = 0;
+            players.animState[targetSlot] = ENTITY_ANIM_STATE.DEAD;
+            flags |= COMBAT_EVENT_FLAG_BITS.PLAYER_DIED;
+            this.clearAggroForPlayer(targetSlot);
           }
           players.hp[targetSlot] = nextHp;
           players.dirtyMask[targetSlot] = 1;
-          this.animState[i] = ENTITY_ANIM_STATE.CAST;
+          this.animState[i] = ENTITY_ANIM_STATE.ATTACK;
           this.nextActionTick[i] = (currentTick + ATTACK_COOLDOWN_TICKS) >>> 0;
           onAttackEvent(
             this.entityId[i] ?? 0,
@@ -262,32 +280,6 @@ export class MonsterPool {
       }
       this.nextActionTick[i] = (currentTick + ROAM_COOLDOWN_TICKS) >>> 0;
     }
-  }
-
-  private findAggroTarget(
-    mx: number,
-    my: number,
-    currentTick: number,
-    players: PlayerPool,
-  ): number {
-    for (let p = 0; p < players.capacity; p++) {
-      if ((players.active[p] ?? 0) === 0 || (players.state[p] ?? 0) !== SESSION_STATE.ACTIVE) {
-        continue;
-      }
-      const px = players.tx[p] ?? 0;
-      const py = players.ty[p] ?? 0;
-      if (isInSafeZone(px, py)) {
-        continue;
-      }
-      const graceUntil = players.wakeGraceUntilTick[p] ?? 0;
-      if (graceUntil > 0 && !isTickReached(currentTick, graceUntil)) {
-        continue;
-      }
-      if (chebyshevDistance(mx, my, px, py) <= AGGRO_RANGE_TILES) {
-        return p;
-      }
-    }
-    return -1;
   }
 
   private moveStep(idx: number, dx: number, dy: number): void {

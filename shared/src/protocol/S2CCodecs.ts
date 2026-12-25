@@ -12,6 +12,7 @@ import type {
   S2CSkillResultPacket,
   S2CSnapshotDeltaPacket,
   S2CSnapshotFullPacket,
+  S2CVitalsSyncPacket,
 } from './PacketStructs.js';
 
 export function encodeS2CSnapshotFull(
@@ -311,4 +312,37 @@ export function decodeS2CPong(bytes: Uint8Array): S2CPongPacket | null {
     return null;
   }
   return { clientTimeLowMs: view.getU32(1), serverTick: view.getU32(5) };
+}
+
+export function encodeS2CVitalsSync(
+  buf: Uint8Array,
+  pkt: Readonly<S2CVitalsSyncPacket>,
+): number {
+  const view = createBinaryView(buf);
+  view.setU8(0, S2C_OP.VITALS_SYNC);
+  view.setU16(1, pkt.hp);
+  view.setU16(3, pkt.maxHp);
+  view.setU16(5, pkt.sp);
+  view.setU16(7, pkt.maxSp);
+  view.setU16(9, pkt.level);
+  view.setU32(11, pkt.exp);
+  return PACKET_SIZE.S2C_VITALS_SYNC;
+}
+
+export function decodeS2CVitalsSync(bytes: Uint8Array): S2CVitalsSyncPacket | null {
+  if (bytes.byteLength < PACKET_SIZE.S2C_VITALS_SYNC) {
+    return null;
+  }
+  const view = createBinaryView(bytes);
+  if (view.getU8(0) !== S2C_OP.VITALS_SYNC) {
+    return null;
+  }
+  return {
+    hp: view.getU16(1),
+    maxHp: view.getU16(3),
+    sp: view.getU16(5),
+    maxSp: view.getU16(7),
+    level: view.getU16(9),
+    exp: view.getU32(11),
+  };
 }

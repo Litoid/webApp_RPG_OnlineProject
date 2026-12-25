@@ -6,6 +6,7 @@ export const C2S_OP = {
   PICKUP_DROP: 0x05,
   GHOST_PARK: 0x06,
   PING: 0x07,
+  RESPAWN: 0x08,
 } as const;
 
 export type C2SOp = (typeof C2S_OP)[keyof typeof C2S_OP];
@@ -21,6 +22,7 @@ export const S2C_OP = {
   GHOST_PARK_DEFERRED: 0x88,
   GHOST_PARK_ACK: 0x89,
   PONG: 0x8a,
+  VITALS_SYNC: 0x8b,
 } as const;
 
 export type S2COp = (typeof S2C_OP)[keyof typeof S2C_OP];
@@ -35,6 +37,7 @@ export const PACKET_SIZE = {
   C2S_PICKUP_DROP_BYTES: 3,
   C2S_GHOST_PARK_BYTES: 5,
   C2S_PING_BYTES: 5,
+  C2S_RESPAWN: 1,
   S2C_WELCOME_BYTES: 24,
   S2C_RENEW_ACK_BYTES: 9,
   S2C_SNAPSHOT_FULL_HEADER_BYTES: 7,
@@ -45,4 +48,5 @@ export const PACKET_SIZE = {
   S2C_GHOST_PARK_DEFERRED_BYTES: 7,
   S2C_GHOST_PARK_ACK_BYTES: 7,
   S2C_PONG_BYTES: 9,
+  S2C_VITALS_SYNC: 15,
 } as const;

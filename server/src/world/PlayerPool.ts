@@ -4,23 +4,30 @@ import {
   ENTITY_ANIM_STATE,
   ENTITY_FLAG_BITS,
   ENTITY_KIND,
+  FIELD_SP_REGEN_PER_SEC,
   MAX_ACTIVE_PLAYERS,
   MAX_INVENTORY_SLOTS,
   MOVE_TICKS_PER_TILE,
+  SAFE_ZONE_HP_REGEN_PER_SEC,
+  SAFE_ZONE_SP_REGEN_PER_SEC,
   SESSION_STATE,
   TOWN_SPAWN_TX,
   TOWN_SPAWN_TY,
+  WAKE_GRACE_TICKS,
   clampTile,
   computeFacingDirection,
   isInSafeZone,
   isTickReached,
-  packInventorySlot,
-  unpackInventoryItemId,
-  unpackInventoryQty,
   type EntityRecord,
   type InventoryEntry,
   type SessionStateCode,
 } from '@rpg/shared';
+import {
+  addInventoryItemToBuffer,
+  applyLoadedInventoryToBuffer,
+  collectInventoryEntriesFromBuffer,
+  copyInventoryPackedFromBuffer,
+} from './PlayerInventory.js';
 
 export const PLAYER_ENTITY_ID_BASE = 1;
 export const SKILL_SLOT_COUNT = 3;
@@ -50,6 +57,15 @@ export class PlayerPool {
   readonly handoverNonce: Uint32Array;
   readonly aoiPrevBucket: Int16Array;
   readonly dirtyMask: Uint8Array;
+  readonly dead: Uint8Array;
+  readonly deathTick: Uint32Array;
+  readonly castSkillSlot: Uint8Array;
+  readonly castSkillId: Uint8Array;
+  readonly castTargetEntityId: Uint16Array;
+  readonly castTargetTx: Uint8Array;
+  readonly castTargetTy: Uint8Array;
+  readonly castCompleteTick: Uint32Array;
+  readonly animUntilTick: Uint32Array;
   private activeCount: number;
   private nonceSeq: number;
 
@@ -78,6 +94,15 @@ export class PlayerPool {
     this.handoverNonce = new Uint32Array(capacity);
     this.aoiPrevBucket = new Int16Array(capacity);
     this.dirtyMask = new Uint8Array(capacity);
+    this.dead = new Uint8Array(capacity);
+    this.deathTick = new Uint32Array(capacity);
+    this.castSkillSlot = new Uint8Array(capacity);
+    this.castSkillId = new Uint8Array(capacity);
+    this.castTargetEntityId = new Uint16Array(capacity);
+    this.castTargetTx = new Uint8Array(capacity);
+    this.castTargetTy = new Uint8Array(capacity);
+    this.castCompleteTick = new Uint32Array(capacity);
+    this.animUntilTick = new Uint32Array(capacity);
     this.activeCount = 0;
     this.nonceSeq = 1001;
 
@@ -111,6 +136,15 @@ export class PlayerPool {
         this.exp[i] = 0;
         this.lastCombatTick[i] = 0;
         this.wakeGraceUntilTick[i] = 0;
+        this.dead[i] = 0;
+        this.deathTick[i] = 0;
+        this.castSkillSlot[i] = 0;
+        this.castSkillId[i] = 0;
+        this.castTargetEntityId[i] = 0;
+        this.castTargetTx[i] = 0;
+        this.castTargetTy[i] = 0;
+        this.castCompleteTick[i] = 0;
+        this.animUntilTick[i] = 0;
         const skillBase = i * SKILL_SLOT_COUNT;
         this.skillReadyTick[skillBase] = 0;
         this.skillReadyTick[skillBase + 1] = 0;
@@ -130,10 +164,7 @@ export class PlayerPool {
   }
 
   releaseSlot(slotIndex: number): void {
-    if (slotIndex < 0 || slotIndex >= this.capacity) {
-      return;
-    }
-    if ((this.active[slotIndex] ?? 0) === 0) {
+    if (slotIndex < 0 || slotIndex >= this.capacity || (this.active[slotIndex] ?? 0) === 0) {
       return;
     }
     this.active[slotIndex] = 0;
@@ -141,6 +172,10 @@ export class PlayerPool {
     this.aoiPrevBucket[slotIndex] = -1;
     this.handoverNonce[slotIndex] = 0;
     this.wakeGraceUntilTick[slotIndex] = 0;
+    this.dead[slotIndex] = 0;
+    this.deathTick[slotIndex] = 0;
+    this.castCompleteTick[slotIndex] = 0;
+    this.animUntilTick[slotIndex] = 0;
     this.dirtyMask[slotIndex] = 0;
     this.activeCount -= 1;
   }
@@ -161,15 +196,9 @@ export class PlayerPool {
 
   getState(slotIndex: number): SessionStateCode {
     const s = this.state[slotIndex] ?? 0;
-    if (s === SESSION_STATE.ACTIVE) {
-      return SESSION_STATE.ACTIVE;
-    }
-    if (s === SESSION_STATE.GHOST_IDLE) {
-      return SESSION_STATE.GHOST_IDLE;
-    }
-    if (s === SESSION_STATE.RESYNCING) {
-      return SESSION_STATE.RESYNCING;
-    }
+    if (s === SESSION_STATE.ACTIVE) return SESSION_STATE.ACTIVE;
+    if (s === SESSION_STATE.GHOST_IDLE) return SESSION_STATE.GHOST_IDLE;
+    if (s === SESSION_STATE.RESYNCING) return SESSION_STATE.RESYNCING;
     return SESSION_STATE.OFFLINE;
   }
 
@@ -181,16 +210,16 @@ export class PlayerPool {
 
   findSlotByEntityId(targetEntityId: number): number {
     const idx = targetEntityId - PLAYER_ENTITY_ID_BASE;
-    if (idx < 0 || idx >= this.capacity) {
-      return -1;
-    }
-    if ((this.active[idx] ?? 0) === 0) {
+    if (idx < 0 || idx >= this.capacity || (this.active[idx] ?? 0) === 0) {
       return -1;
     }
     return idx;
   }
 
   setMoveTarget(slotIndex: number, tx: number, ty: number): void {
+    if ((this.dead[slotIndex] ?? 0) === 1) {
+      return;
+    }
     this.targetTx[slotIndex] = clampTile(tx);
     this.targetTy[slotIndex] = clampTile(ty);
   }
@@ -203,14 +232,86 @@ export class PlayerPool {
     this.skillReadyTick[slotIndex * SKILL_SLOT_COUNT + skillSlotId] = tick >>> 0;
   }
 
-  stepMovementAndRegen(currentTick: number, markPersistenceDirty: (slot: number) => void): void {
-    const doRegen = (currentTick % 10) === 0;
+  respawnPlayerAtTown(slotIndex: number, currentTick: number): void {
+    if (slotIndex < 0 || slotIndex >= this.capacity) {
+      return;
+    }
+    this.hp[slotIndex] = this.maxHp[slotIndex] ?? BASE_PLAYER_MAX_HP;
+    this.sp[slotIndex] = this.maxSp[slotIndex] ?? BASE_PLAYER_MAX_SP;
+    this.tx[slotIndex] = TOWN_SPAWN_TX;
+    this.ty[slotIndex] = TOWN_SPAWN_TY;
+    this.targetTx[slotIndex] = TOWN_SPAWN_TX;
+    this.targetTy[slotIndex] = TOWN_SPAWN_TY;
+    this.dead[slotIndex] = 0;
+    this.deathTick[slotIndex] = 0;
+    this.castCompleteTick[slotIndex] = 0;
+    this.animUntilTick[slotIndex] = 0;
+    this.animState[slotIndex] = ENTITY_ANIM_STATE.IDLE;
+    this.wakeGraceUntilTick[slotIndex] = (currentTick + WAKE_GRACE_TICKS) >>> 0;
+    this.dirtyMask[slotIndex] = 1;
+  }
+
+  stepVitalsRegen(currentTick: number, onVitalsChanged: (slot: number) => void): void {
+    if ((currentTick % 10) !== 0) {
+      return;
+    }
     for (let i = 0; i < this.capacity; i++) {
-      if ((this.active[i] ?? 0) === 0) {
+      if (
+        (this.active[i] ?? 0) === 0 ||
+        (this.state[i] ?? 0) !== SESSION_STATE.ACTIVE ||
+        (this.dead[i] ?? 0) === 1
+      ) {
         continue;
       }
-      if ((this.state[i] ?? 0) !== SESSION_STATE.ACTIVE) {
+      const inSafe = isInSafeZone(this.tx[i] ?? 0, this.ty[i] ?? 0);
+      let changed = false;
+      if (inSafe) {
+        const curHp = this.hp[i] ?? 0;
+        const capHp = this.maxHp[i] ?? BASE_PLAYER_MAX_HP;
+        if (curHp < capHp) {
+          this.hp[i] = Math.min(capHp, curHp + SAFE_ZONE_HP_REGEN_PER_SEC);
+          changed = true;
+        }
+      }
+      const curSp = this.sp[i] ?? 0;
+      const capSp = this.maxSp[i] ?? BASE_PLAYER_MAX_SP;
+      const spGain = inSafe ? SAFE_ZONE_SP_REGEN_PER_SEC : FIELD_SP_REGEN_PER_SEC;
+      if (curSp < capSp) {
+        this.sp[i] = Math.min(capSp, curSp + spGain);
+        changed = true;
+      }
+      if (changed) {
+        this.dirtyMask[i] = 1;
+        onVitalsChanged(i);
+      }
+    }
+  }
+
+  stepMovementAndRegen(
+    currentTick: number,
+    markPersistenceDirty: (slot: number) => void,
+    onVitalsChanged?: (slot: number) => void,
+    onEnteredSafeZone?: (slot: number) => void,
+  ): void {
+    for (let i = 0; i < this.capacity; i++) {
+      if ((this.active[i] ?? 0) === 0 || (this.state[i] ?? 0) !== SESSION_STATE.ACTIVE) {
         continue;
+      }
+      if ((this.dead[i] ?? 0) === 1) {
+        continue;
+      }
+
+      const animUntil = this.animUntilTick[i] ?? 0;
+      if (
+        animUntil > 0 &&
+        (this.castCompleteTick[i] ?? 0) === 0 &&
+        isTickReached(currentTick, animUntil)
+      ) {
+        this.animUntilTick[i] = 0;
+        if ((this.animState[i] ?? 0) !== ENTITY_ANIM_STATE.WALK) {
+          this.animState[i] = ENTITY_ANIM_STATE.IDLE;
+          this.dirtyMask[i] = 1;
+        }
       }
 
       const cx = this.tx[i] ?? TOWN_SPAWN_TX;
@@ -223,90 +324,49 @@ export class PlayerPool {
         if (cd > 0) {
           this.moveCooldown[i] = cd - 1;
         } else {
+          const wasSafe = isInSafeZone(cx, cy);
           const dx = gx > cx ? 1 : gx < cx ? -1 : 0;
           const dy = gy > cy ? 1 : gy < cy ? -1 : 0;
-          this.tx[i] = cx + dx;
-          this.ty[i] = cy + dy;
+          const nx = cx + dx;
+          const ny = cy + dy;
+          this.tx[i] = nx;
+          this.ty[i] = ny;
           this.facing[i] = computeFacingDirection(dx, dy);
           this.animState[i] = ENTITY_ANIM_STATE.WALK;
           this.moveCooldown[i] = MOVE_TICKS_PER_TILE - 1;
           this.dirtyMask[i] = 1;
           markPersistenceDirty(i);
+          if (!wasSafe && isInSafeZone(nx, ny) && onEnteredSafeZone !== undefined) {
+            onEnteredSafeZone(i);
+          }
         }
       } else if ((this.animState[i] ?? 0) === ENTITY_ANIM_STATE.WALK) {
         this.animState[i] = ENTITY_ANIM_STATE.IDLE;
         this.dirtyMask[i] = 1;
       }
+    }
 
-      if (doRegen && isInSafeZone(this.tx[i] ?? 0, this.ty[i] ?? 0)) {
-        const curHp = this.hp[i] ?? 0;
-        const capHp = this.maxHp[i] ?? BASE_PLAYER_MAX_HP;
-        const curSp = this.sp[i] ?? 0;
-        const capSp = this.maxSp[i] ?? BASE_PLAYER_MAX_SP;
-        if (curHp < capHp) {
-          this.hp[i] = Math.min(capHp, curHp + 10);
-          this.dirtyMask[i] = 1;
-        }
-        if (curSp < capSp) {
-          this.sp[i] = Math.min(capSp, curSp + 8);
-          this.dirtyMask[i] = 1;
-        }
-      }
+    if (onVitalsChanged !== undefined) {
+      this.stepVitalsRegen(currentTick, onVitalsChanged);
+    } else {
+      this.stepVitalsRegen(currentTick, () => {});
     }
   }
 
   addInventoryItem(slotIndex: number, itemId: number, qty: number): number {
-    if (qty <= 0 || itemId <= 0) {
-      return -1;
-    }
-    const base = slotIndex * MAX_INVENTORY_SLOTS;
-    for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-      const packed = this.invSlots[base + s] ?? 0;
-      if (packed !== 0 && unpackInventoryItemId(packed) === itemId) {
-        const nextQty = Math.min(65535, unpackInventoryQty(packed) + qty);
-        this.invSlots[base + s] = packInventorySlot(itemId, nextQty);
-        return s;
-      }
-    }
-    for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-      if ((this.invSlots[base + s] ?? 0) === 0) {
-        this.invSlots[base + s] = packInventorySlot(itemId, Math.min(65535, qty));
-        return s;
-      }
-    }
-    return -1;
+    return addInventoryItemToBuffer(this.invSlots, slotIndex, itemId, qty);
   }
 
   collectInventoryEntries(slotIndex: number): InventoryEntry[] {
-    const entries: InventoryEntry[] = [];
-    const base = slotIndex * MAX_INVENTORY_SLOTS;
-    for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-      const packed = this.invSlots[base + s] ?? 0;
-      if (packed !== 0) {
-        entries.push({
-          invSlot: s,
-          itemId: unpackInventoryItemId(packed),
-          qty: unpackInventoryQty(packed),
-        });
-      }
-    }
-    return entries;
+    return collectInventoryEntriesFromBuffer(this.invSlots, slotIndex);
   }
 
   copyInventoryPacked(slotIndex: number): number[] {
-    const out = new Array<number>(MAX_INVENTORY_SLOTS);
-    const base = slotIndex * MAX_INVENTORY_SLOTS;
-    for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-      out[s] = this.invSlots[base + s] ?? 0;
-    }
-    return out;
+    return copyInventoryPackedFromBuffer(this.invSlots, slotIndex);
   }
 
   applyLoadedInventory(slotIndex: number, invSlots: readonly number[]): void {
-    const base = slotIndex * MAX_INVENTORY_SLOTS;
-    for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-      this.invSlots[base + s] = (invSlots[s] ?? 0) >>> 0;
-    }
+    applyLoadedInventoryToBuffer(this.invSlots, slotIndex, invSlots);
   }
 
   fillEntityRecord(slotIndex: number, currentTick: number, out: EntityRecord): void {

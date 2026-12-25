@@ -6,6 +6,7 @@ import {
 import type { ClientEntity, WorldStateStore } from '../net/WorldStateStore.js';
 import type { AssetManifest } from './AssetManifest.js';
 import type { IsoProjection, ScreenPoint } from './IsoProjection.js';
+import { resolveEightDirSpriteIndex } from './SpriteDirections.js';
 
 interface DrawEntry {
   ent: ClientEntity;
@@ -18,6 +19,7 @@ export class BillboardSprites {
   private readonly assets: AssetManifest;
   private readonly scratchPoint: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly drawPool: DrawEntry[] = [];
+  private readonly activeList: DrawEntry[] = [];
 
   constructor(assets: AssetManifest) {
     this.assets = assets;
@@ -66,14 +68,17 @@ export class BillboardSprites {
       count += 1;
     }
 
-    const activeSlice = this.drawPool.slice(0, count);
-    activeSlice.sort((a, b) => a.depth - b.depth);
+    this.activeList.length = count;
+    for (let i = 0; i < count; i++) {
+      this.activeList[i] = this.drawPool[i]!;
+    }
+    this.activeList.sort((a, b) => a.depth - b.depth);
 
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
 
-    for (let i = 0; i < activeSlice.length; i++) {
-      const item = activeSlice[i];
+    for (let i = 0; i < count; i++) {
+      const item = this.activeList[i];
       if (!item) {
         continue;
       }
@@ -81,6 +86,30 @@ export class BillboardSprites {
     }
 
     ctx.imageSmoothingEnabled = prevSmooth;
+  }
+
+  private drawMirroredSprite(
+    ctx: CanvasRenderingContext2D,
+    sprite: HTMLCanvasElement | HTMLImageElement,
+    cx: number,
+    drawY: number,
+    w: number,
+    h: number,
+    mirrorX: boolean,
+  ): void {
+    const rw = Math.round(w);
+    const rh = Math.round(h);
+    const rx = Math.round(cx);
+    const ry = Math.round(drawY);
+    if (!mirrorX) {
+      ctx.drawImage(sprite, Math.round(rx - rw * 0.5), ry, rw, rh);
+      return;
+    }
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.scale(-1, 1);
+    ctx.drawImage(sprite, Math.round(-rw * 0.5), 0, rw, rh);
+    ctx.restore();
   }
 
   private drawEntity(
@@ -94,17 +123,24 @@ export class BillboardSprites {
   ): void {
     const isSelf = ent.entityId === store.selfId;
     const isTarget = ent.entityId === store.selectedTargetId;
-    const dir = ent.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK;
+    const dir8 = ent.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK;
+    const { baseDir5, mirrorX } = resolveEightDirSpriteIndex(dir8);
+    const isDead = ent.animState === ENTITY_ANIM_STATE.DEAD || ent.hpOrQty <= 0 && ent.kind !== ENTITY_KIND.GROUND_DROP;
     const wakeGrace =
-      (ent.facingAndFlags & ENTITY_FLAG_BITS.WAKE_GRACE) !== 0 ||
-      (isSelf && store.lastServerTick < store.graceUntilTick);
+      !isDead &&
+      ((ent.facingAndFlags & ENTITY_FLAG_BITS.WAKE_GRACE) !== 0 ||
+        (isSelf && store.lastServerTick < store.graceUntilTick));
 
-    if (isTarget) {
+    if (isTarget && !isDead) {
+      const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.012);
       ctx.save();
-      ctx.strokeStyle = ent.kind === ENTITY_KIND.MONSTER ? '#ff5577' : '#ffe169';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle =
+        ent.kind === ENTITY_KIND.MONSTER
+          ? `rgba(255, 78, 114, ${0.6 + pulse * 0.4})`
+          : `rgba(255, 224, 96, ${0.6 + pulse * 0.4})`;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(sx, sy + 2, scale * 0.44, scale * 0.24, 0, 0, Math.PI * 2);
+      ctx.ellipse(sx, sy + 2, scale * (0.42 + pulse * 0.05), scale * (0.23 + pulse * 0.03), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -120,70 +156,82 @@ export class BillboardSprites {
       ctx.restore();
     }
 
-    ctx.fillStyle = 'rgba(20, 30, 48, 0.28)';
+    ctx.fillStyle = isDead ? 'rgba(20, 26, 38, 0.2)' : 'rgba(20, 30, 48, 0.3)';
     ctx.beginPath();
-    ctx.ellipse(sx, sy + 2, scale * 0.3, scale * 0.16, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy + 2, scale * (isDead ? 0.42 : 0.31), scale * (isDead ? 0.14 : 0.16), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (ent.kind === ENTITY_KIND.PLAYER) {
-      const walking = ent.animState === ENTITY_ANIM_STATE.WALK;
-      const frame = walking ? Math.floor(nowMs / 130) & 3 : 0;
-      const facingBack = dir >= 3 && dir <= 5;
-      const sprite = this.assets.getPlayerSprite(frame, facingBack);
-      const breath = walking ? 0 : Math.sin(nowMs * 0.005 + ent.entityId) * 1.4;
-      const w = scale * 0.95;
-      const h = scale * 1.22;
-      const drawX = Math.round(sx - w * 0.5);
-      const drawY = Math.round(sy - h + 4 + breath);
+    const isFlashing = ent.hitFlashUntilMs > nowMs && !isDead;
+    const recoilX = isFlashing ? Math.sin(nowMs * 0.08) * 2.5 : 0;
 
-      if (ent.hitFlashUntilMs > nowMs) {
-        ctx.globalAlpha = 0.65;
+    if (ent.kind === ENTITY_KIND.PLAYER) {
+      const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
+      const attacking = ent.animState === ENTITY_ANIM_STATE.ATTACK && !isDead;
+      const visualState = isDead
+        ? ENTITY_ANIM_STATE.DEAD
+        : isFlashing
+          ? ENTITY_ANIM_STATE.HIT
+          : ent.animState;
+      const frame = walking ? Math.floor(nowMs / 130) & 3 : 0;
+      const sprite = this.assets.getPlayerSprite(frame, baseDir5, visualState);
+      const breath = walking || isDead ? 0 : Math.sin(nowMs * 0.005 + ent.entityId) * 1.4;
+      const lungeX = attacking ? (mirrorX ? 4 : -4) : 0;
+      const w = scale * 0.98;
+      const h = scale * 1.24;
+      const drawY = sy - h + 4 + breath;
+
+      if (isFlashing) {
+        ctx.globalAlpha = 0.85;
       }
-      ctx.drawImage(sprite, drawX, drawY, Math.round(w), Math.round(h));
+      this.drawMirroredSprite(ctx, sprite, sx + recoilX + lungeX, drawY, w, h, mirrorX);
       ctx.globalAlpha = 1;
 
-      if (ent.hitFlashUntilMs > nowMs) {
-        ctx.fillStyle = 'rgba(255, 80, 80, 0.35)';
-        ctx.fillRect(drawX + 4, drawY + 4, Math.round(w) - 8, Math.round(h) - 8);
-      }
-
-      if (isSelf || ent.hpOrQty < ent.maxHpOrLockTicks) {
-        this.drawHpBar(ctx, sx, sy + 9, scale * 0.9, ent.hpOrQty, ent.maxHpOrLockTicks, '#3ed660');
+      if (!isDead && (isSelf || ent.hpOrQty < ent.maxHpOrLockTicks)) {
+        this.drawHpBar(ctx, sx, sy + 9, scale * 0.92, ent.hpOrQty, ent.maxHpOrLockTicks, '#3ed660');
       }
       return;
     }
 
     if (ent.kind === ENTITY_KIND.MONSTER) {
       const phase = nowMs * 0.007 + ent.entityId * 1.3;
-      const bounce = Math.abs(Math.sin(phase)) * (scale * 0.16);
+      const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
+      const attacking = ent.animState === ENTITY_ANIM_STATE.ATTACK && !isDead;
+      const bounce = isDead ? 0 : Math.abs(Math.sin(phase)) * (scale * (walking ? 0.2 : 0.13));
       const frame = Math.sin(phase) > 0.35 ? 1 : 0;
-      const sprite = this.assets.getMonsterSprite(ent.archetypeOrItemId, frame);
-      const w = scale * 0.82;
-      const h = scale * 0.76;
-      const drawX = Math.round(sx - w * 0.5);
-      const drawY = Math.round(sy - h + 4 - bounce);
+      const visualState = isDead
+        ? ENTITY_ANIM_STATE.DEAD
+        : isFlashing
+          ? ENTITY_ANIM_STATE.HIT
+          : ent.animState;
+      const sprite = this.assets.getMonsterSprite(ent.archetypeOrItemId, frame, baseDir5, visualState);
+      const lungeX = attacking ? (mirrorX ? 3 : -3) : 0;
+      const w = scale * 0.88;
+      const h = scale * 0.84;
+      const drawY = sy - h + 5 - bounce;
 
-      ctx.drawImage(sprite, drawX, drawY, Math.round(w), Math.round(h));
-      if (ent.hitFlashUntilMs > nowMs) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.fillRect(drawX + 3, drawY + 3, Math.round(w) - 6, Math.round(h) - 6);
-      }
-      if (ent.hpOrQty < ent.maxHpOrLockTicks || isTarget) {
-        this.drawHpBar(ctx, sx, sy + 9, scale * 0.82, ent.hpOrQty, ent.maxHpOrLockTicks, '#ff6ea8');
+      this.drawMirroredSprite(ctx, sprite, sx + recoilX + lungeX, drawY, w, h, mirrorX);
+      if (!isDead && (ent.hpOrQty < ent.maxHpOrLockTicks || isTarget)) {
+        this.drawHpBar(ctx, sx, sy + 9, scale * 0.84, ent.hpOrQty, ent.maxHpOrLockTicks, '#ff6ea8');
       }
       return;
     }
 
     if (ent.kind === ENTITY_KIND.GROUND_DROP) {
-      const bob = Math.sin(nowMs * 0.006 + ent.entityId) * 2.2;
+      const bob = Math.sin(nowMs * 0.006 + ent.entityId) * 2.4;
       const sprite = this.assets.getDropSprite(ent.archetypeOrItemId);
-      const size = scale * 0.58;
-      ctx.drawImage(sprite, Math.round(sx - size * 0.5), Math.round(sy - size + 3 + bob), Math.round(size), Math.round(size));
+      const size = scale * 0.62;
+      ctx.drawImage(
+        sprite,
+        Math.round(sx - size * 0.5),
+        Math.round(sy - size + 3 + bob),
+        Math.round(size),
+        Math.round(size),
+      );
       if ((ent.facingAndFlags & ENTITY_FLAG_BITS.LOOT_LOCKED_SELF) !== 0) {
-        ctx.strokeStyle = 'rgba(255, 232, 128, 0.75)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 232, 128, 0.8)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.ellipse(sx, sy + 2, scale * 0.28, scale * 0.14, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy + 2, scale * 0.3, scale * 0.15, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -200,11 +248,11 @@ export class BillboardSprites {
   ): void {
     const safeMax = Math.max(1, maxHp);
     const ratio = Math.max(0, Math.min(1, hp / safeMax));
-    const w = Math.max(26, Math.round(width));
+    const w = Math.max(28, Math.round(width));
     const x = Math.round(cx - w * 0.5);
-    ctx.fillStyle = '#1f2533';
+    ctx.fillStyle = '#141a28';
     ctx.fillRect(x - 1, y - 1, w + 2, 6);
-    ctx.fillStyle = '#384154';
+    ctx.fillStyle = '#333d52';
     ctx.fillRect(x, y, w, 4);
     ctx.fillStyle = fillColor;
     ctx.fillRect(x, y, Math.round(w * ratio), 4);

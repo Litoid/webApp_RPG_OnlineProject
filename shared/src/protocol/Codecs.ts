@@ -32,6 +32,7 @@ export type {
   S2CSkillResultPacket,
   S2CSnapshotDeltaPacket,
   S2CSnapshotFullPacket,
+  S2CVitalsSyncPacket,
   S2CWelcomePacket,
 } from './PacketStructs.js';
 
@@ -44,6 +45,7 @@ export {
   decodeS2CSkillResult,
   decodeS2CSnapshotDelta,
   decodeS2CSnapshotFull,
+  decodeS2CVitalsSync,
   encodeS2CCombatEvent,
   encodeS2CGhostParkAck,
   encodeS2CGhostParkDeferred,
@@ -52,6 +54,7 @@ export {
   encodeS2CSkillResult,
   encodeS2CSnapshotDelta,
   encodeS2CSnapshotFull,
+  encodeS2CVitalsSync,
 } from './S2CCodecs.js';
 
 const utf8Encoder = new TextEncoder();
@@ -283,6 +286,18 @@ export function decodeC2SPing(bytes: Uint8Array): C2SPingPacket | null {
     return null;
   }
   return { clientTimeLowMs: view.getU32(1) };
+}
+
+export function encodeC2SRespawn(buf: Uint8Array): number {
+  buf[0] = C2S_OP.RESPAWN;
+  return PACKET_SIZE.C2S_RESPAWN;
+}
+
+export function decodeC2SRespawn(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < PACKET_SIZE.C2S_RESPAWN) {
+    return false;
+  }
+  return bytes[0] === C2S_OP.RESPAWN;
 }
 
 export function encodeS2CWelcome(out: Uint8Array, pkt: Readonly<S2CWelcomePacket>): number {

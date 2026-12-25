@@ -1,46 +1,24 @@
 import {
-  AUTH_FLAG_BITS,
-  RECONNECT_JITTER_MAX_MS,
-  RECONNECT_JITTER_MIN_MS,
-  S2C_OP,
-  WS_CLOSE_CODE,
-  WS_SILENT_RENEW_MS,
-  decodeS2CCombatEvent,
-  decodeS2CGhostParkAck,
-  decodeS2CGhostParkDeferred,
-  decodeS2CInventorySync,
-  decodeS2CPong,
-  decodeS2CRenewAck,
-  decodeS2CSkillResult,
-  decodeS2CSnapshotDelta,
-  decodeS2CSnapshotFull,
-  decodeS2CWelcome,
-  encodeC2SAuth,
-  encodeC2SGhostPark,
-  encodeC2SMoveTarget,
-  encodeC2SPickupDrop,
-  encodeC2SPing,
-  encodeC2SRenewAuth,
-  encodeC2SUseSkill,
-  peekOpcode,
+  AUTH_FLAG_BITS, RECONNECT_JITTER_MAX_MS, RECONNECT_JITTER_MIN_MS, S2C_OP, WS_CLOSE_CODE, WS_SILENT_RENEW_MS,
+  decodeS2CCombatEvent, decodeS2CGhostParkAck, decodeS2CGhostParkDeferred, decodeS2CInventorySync,
+  decodeS2CPong, decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta, decodeS2CSnapshotFull,
+  decodeS2CVitalsSync, decodeS2CWelcome, encodeC2SAuth, encodeC2SGhostPark, encodeC2SMoveTarget,
+  encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth, encodeC2SRespawn, encodeC2SUseSkill, peekOpcode,
   type S2CRenewAckPacket,
 } from '@rpg/shared';
+import { NetTelemetryTracker, getMonoNowMs } from './NetTelemetryTracker.js';
 import {
-  DEFAULT_WS_TIMERS,
-  isTerminalCloseCode,
-  toUint8Array,
-  type TimerApi,
-  type WebSocketCtor,
-  type WebSocketLike,
-  type WsTransportHandlers,
-  type WsTransportOptions,
+  DEFAULT_WS_TIMERS, isTerminalCloseCode, toUint8Array,
+  type NetStability, type NetTelemetry, type TimerApi, type WebSocketCtor,
+  type WebSocketLike, type WsTransportHandlers, type WsTransportOptions,
 } from './WsTransportTypes.js';
 
-export type { TimerApi, WebSocketCtor, WebSocketLike, WsTransportHandlers, WsTransportOptions };
+export type { NetStability, NetTelemetry, TimerApi, WebSocketCtor, WebSocketLike, WsTransportHandlers, WsTransportOptions };
 
 const WS_OPEN = 1;
 const MAX_BACKOFF_EXPONENT = 4;
 const SCRATCH_SIZE = 2048;
+const DEFAULT_PING_INTERVAL_MS = 2500;
 
 export class WsTransport {
   private readonly url: string;
@@ -49,12 +27,15 @@ export class WsTransport {
   private readonly wsCtor: WebSocketCtor;
   private readonly timers: TimerApi;
   private readonly renewIntervalMs: number;
+  private readonly pingIntervalMs: number;
   private readonly txScratch: Uint8Array;
+  private readonly telemetry = new NetTelemetryTracker();
 
   private wsActive: WebSocketLike | null = null;
   private wsNext: WebSocketLike | null = null;
   private renewalTimerHandle: unknown = null;
   private reconnectTimerHandle: unknown = null;
+  private pingTimerHandle: unknown = null;
   private activeRenewalTimers = 0;
   private inFlightConnectCount = 0;
   private connectingLock = false;
@@ -73,6 +54,7 @@ export class WsTransport {
     this.wsCtor = options.WebSocketCtor ?? (globalThis.WebSocket as unknown as WebSocketCtor);
     this.timers = options.timers ?? DEFAULT_WS_TIMERS;
     this.renewIntervalMs = options.renewIntervalMs ?? WS_SILENT_RENEW_MS;
+    this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     this.txScratch = new Uint8Array(SCRATCH_SIZE);
   }
 
@@ -88,10 +70,12 @@ export class WsTransport {
     return this.wsActive !== null && this.wsActive.readyState === WS_OPEN;
   }
 
+  getNetTelemetry(isGhostIdle: boolean): NetTelemetry {
+    return this.telemetry.snapshot(this.isOpen(), isGhostIdle);
+  }
+
   connect(isGhostWake = false): void {
-    if (this.connectingLock || this.isOpen()) {
-      return;
-    }
+    if (this.connectingLock || this.isOpen()) return;
     this.manuallyClosed = false;
     this.clearReconnectTimer();
     this.connectingLock = true;
@@ -105,28 +89,21 @@ export class WsTransport {
       this.connectingLock = false;
       this.reconnectAttempts = 0;
       void this.getIdToken().then((token) => {
-        if (this.wsActive !== socket || socket.readyState !== WS_OPEN) {
-          return;
-        }
-        const flags = isGhostWake ? AUTH_FLAG_BITS.GHOST_WAKE : 0;
-        const len = encodeC2SAuth(this.txScratch, flags, token);
+        if (this.wsActive !== socket || socket.readyState !== WS_OPEN) return;
+        const len = encodeC2SAuth(this.txScratch, isGhostWake ? AUTH_FLAG_BITS.GHOST_WAKE : 0, token);
         socket.send(this.txScratch.slice(0, len));
+        this.telemetry.recordTraffic(len);
       });
     };
-
     socket.onmessage = (ev) => {
-      if (this.wsActive === socket) {
-        this.handleMessage(ev.data, false);
-      }
+      if (this.wsActive === socket) this.handleMessage(ev.data, false);
     };
     socket.onerror = () => this.handlers.onStatusLog?.('WebSocket transport error.');
     socket.onclose = (ev) => this.handleActiveClose(socket, ev);
   }
 
   triggerSilentRenewNow(): void {
-    if (!this.isOpen() || this.renewing || !this.hasAuthenticated) {
-      return;
-    }
+    if (!this.isOpen() || this.renewing || !this.hasAuthenticated) return;
     this.renewing = true;
     this.clearRenewalTimer();
     const nextSocket = new this.wsCtor(this.url);
@@ -136,23 +113,18 @@ export class WsTransport {
 
     nextSocket.onopen = () => {
       void this.getIdToken().then((token) => {
-        if (this.wsNext !== nextSocket || nextSocket.readyState !== WS_OPEN) {
-          return;
-        }
+        if (this.wsNext !== nextSocket || nextSocket.readyState !== WS_OPEN) return;
         const len = encodeC2SRenewAuth(this.txScratch, this.handoverNonce, token);
         nextSocket.send(this.txScratch.slice(0, len));
+        this.telemetry.recordTraffic(len);
       });
     };
     nextSocket.onmessage = (ev) => {
-      if (this.wsNext === nextSocket) {
-        this.handleMessage(ev.data, true);
-      }
+      if (this.wsNext === nextSocket) this.handleMessage(ev.data, true);
     };
     nextSocket.onerror = () => this.abortRenewal();
     nextSocket.onclose = () => {
-      if (this.wsNext === nextSocket) {
-        this.abortRenewal();
-      }
+      if (this.wsNext === nextSocket) this.abortRenewal();
     };
   }
 
@@ -172,6 +144,10 @@ export class WsTransport {
     this.sendFrame(encodeC2SPickupDrop(this.txScratch, dropEntityId));
   }
 
+  sendRespawn(): void {
+    this.sendFrame(encodeC2SRespawn(this.txScratch));
+  }
+
   sendGhostPark(lastSeenServerTick: number): void {
     this.sendFrame(encodeC2SGhostPark(this.txScratch, lastSeenServerTick));
   }
@@ -185,6 +161,8 @@ export class WsTransport {
     this.connectingLock = false;
     this.clearRenewalTimer();
     this.clearReconnectTimer();
+    this.clearPingTimer();
+    this.telemetry.clearAll();
     if (this.wsNext) {
       const next = this.wsNext;
       this.wsNext = null;
@@ -203,100 +181,107 @@ export class WsTransport {
   }
 
   private handleActiveClose(socket: WebSocketLike, ev: { code?: number }): void {
-    if (this.wsActive !== socket) {
-      return;
-    }
+    if (this.wsActive !== socket) return;
     const code = typeof ev.code === 'number' ? ev.code : 1006;
     this.connectingLock = false;
     this.wsActive = null;
     this.clearRenewalTimer();
+    this.clearPingTimer();
+    this.telemetry.resetPing();
 
     const shouldReconnect =
       !this.manuallyClosed &&
       !isTerminalCloseCode(code) &&
       (code === WS_CLOSE_CODE.SERVER_DRAINING || this.hasAuthenticated);
-
     if (this.hasAuthenticated && code !== WS_CLOSE_CODE.SERVER_DRAINING && code !== 1006) {
       this.hasAuthenticated = false;
     }
-
     this.handlers.onClose?.(code);
-    if (shouldReconnect) {
-      this.scheduleReconnect();
-    }
+    if (shouldReconnect) this.scheduleReconnect();
   }
 
   private sendFrame(length: number): void {
     if (this.wsActive && this.wsActive.readyState === WS_OPEN) {
       this.wsActive.send(this.txScratch.slice(0, length));
+      this.telemetry.recordTraffic(length);
     }
   }
 
   private handleMessage(raw: unknown, fromNextSocket: boolean): void {
     const bytes = toUint8Array(raw);
-    if (!bytes || bytes.length === 0) {
-      return;
-    }
+    if (!bytes || bytes.length === 0) return;
+    this.telemetry.recordTraffic(bytes.length);
     const op = peekOpcode(bytes);
     if (fromNextSocket) {
       if (op === S2C_OP.RENEW_ACK) {
         const pkt = decodeS2CRenewAck(bytes);
-        this.promoteNextSocket(pkt);
-        this.handlers.onRenewAck?.(pkt);
+        if (pkt) {
+          this.promoteNextSocket(pkt);
+          this.handlers.onRenewAck?.(pkt);
+        }
       }
       return;
     }
-    switch (op) {
-      case S2C_OP.WELCOME: {
-        const pkt = decodeS2CWelcome(bytes);
+    this.dispatchS2C(op, bytes);
+  }
+
+  private dispatchS2C(op: number, bytes: Uint8Array): void {
+    if (op === S2C_OP.WELCOME) {
+      const pkt = decodeS2CWelcome(bytes);
+      if (pkt) {
         this.handoverNonce = pkt.handoverNonce >>> 0;
         this.hasAuthenticated = true;
         this.scheduleRenewalTimer();
+        this.schedulePingTimer();
         this.handlers.onWelcome?.(pkt);
-        break;
       }
-      case S2C_OP.RENEW_ACK: {
-        const pkt = decodeS2CRenewAck(bytes);
+    } else if (op === S2C_OP.RENEW_ACK) {
+      const pkt = decodeS2CRenewAck(bytes);
+      if (pkt) {
         this.handoverNonce = pkt.nextHandoverNonce >>> 0;
         this.scheduleRenewalTimer();
         this.handlers.onRenewAck?.(pkt);
-        break;
       }
-      case S2C_OP.SNAPSHOT_FULL:
-        this.handlers.onSnapshotFull?.(decodeS2CSnapshotFull(bytes));
-        break;
-      case S2C_OP.SNAPSHOT_DELTA:
-        this.handlers.onSnapshotDelta?.(decodeS2CSnapshotDelta(bytes));
-        break;
-      case S2C_OP.SKILL_RESULT:
-        this.handlers.onSkillResult?.(decodeS2CSkillResult(bytes));
-        break;
-      case S2C_OP.COMBAT_EVENT:
-        this.handlers.onCombatEvent?.(decodeS2CCombatEvent(bytes));
-        break;
-      case S2C_OP.INVENTORY_SYNC:
-        this.handlers.onInventorySync?.(decodeS2CInventorySync(bytes));
-        break;
-      case S2C_OP.GHOST_PARK_DEFERRED:
-        this.handlers.onGhostParkDeferred?.(decodeS2CGhostParkDeferred(bytes));
-        break;
-      case S2C_OP.GHOST_PARK_ACK:
-        this.handlers.onGhostParkAck?.(decodeS2CGhostParkAck(bytes));
-        break;
-      case S2C_OP.PONG:
-        this.handlers.onPong?.(decodeS2CPong(bytes));
-        break;
-      default:
-        break;
+    } else if (op === S2C_OP.SNAPSHOT_FULL) {
+      const pkt = decodeS2CSnapshotFull(bytes);
+      if (pkt) this.handlers.onSnapshotFull?.(pkt);
+    } else if (op === S2C_OP.SNAPSHOT_DELTA) {
+      const pkt = decodeS2CSnapshotDelta(bytes);
+      if (pkt) this.handlers.onSnapshotDelta?.(pkt);
+    } else if (op === S2C_OP.SKILL_RESULT) {
+      const pkt = decodeS2CSkillResult(bytes);
+      if (pkt) this.handlers.onSkillResult?.(pkt);
+    } else if (op === S2C_OP.COMBAT_EVENT) {
+      const pkt = decodeS2CCombatEvent(bytes);
+      if (pkt) this.handlers.onCombatEvent?.(pkt);
+    } else if (op === S2C_OP.INVENTORY_SYNC) {
+      const pkt = decodeS2CInventorySync(bytes);
+      if (pkt) this.handlers.onInventorySync?.(pkt);
+    } else if (op === S2C_OP.VITALS_SYNC) {
+      const pkt = decodeS2CVitalsSync(bytes);
+      if (pkt) this.handlers.onVitalsSync?.(pkt);
+    } else if (op === S2C_OP.GHOST_PARK_DEFERRED) {
+      const pkt = decodeS2CGhostParkDeferred(bytes);
+      if (pkt) this.handlers.onGhostParkDeferred?.(pkt);
+    } else if (op === S2C_OP.GHOST_PARK_ACK) {
+      const pkt = decodeS2CGhostParkAck(bytes);
+      if (pkt) {
+        this.clearPingTimer();
+        this.handlers.onGhostParkAck?.(pkt);
+      }
+    } else if (op === S2C_OP.PONG) {
+      const pkt = decodeS2CPong(bytes);
+      if (pkt) {
+        this.telemetry.recordPong(pkt.clientTimeLowMs);
+        this.handlers.onPong?.(pkt);
+      }
     }
   }
 
   private promoteNextSocket(ack: S2CRenewAckPacket): void {
     const oldSocket = this.wsActive;
     const promoted = this.wsNext;
-    if (!promoted) {
-      return;
-    }
+    if (!promoted) return;
     this.wsNext = null;
     this.renewing = false;
     this.clearRenewalTimer();
@@ -308,24 +293,18 @@ export class WsTransport {
     this.wsActive = promoted;
     this.handoverNonce = ack.nextHandoverNonce >>> 0;
     promoted.onmessage = (ev) => {
-      if (this.wsActive === promoted) {
-        this.handleMessage(ev.data, false);
-      }
+      if (this.wsActive === promoted) this.handleMessage(ev.data, false);
     };
     promoted.onerror = () => this.handlers.onStatusLog?.('WebSocket transport error.');
     promoted.onclose = (ev) => this.handleActiveClose(promoted, ev);
-    if (oldSocket) {
-      oldSocket.close(WS_CLOSE_CODE.RENEWAL_SUPERSEDED, 'RENEWED');
-    }
+    if (oldSocket) oldSocket.close(WS_CLOSE_CODE.RENEWAL_SUPERSEDED, 'RENEWED');
     this.scheduleRenewalTimer();
   }
 
   private abortRenewal(): void {
     this.wsNext = null;
     this.renewing = false;
-    if (this.isOpen()) {
-      this.scheduleRenewalTimer();
-    }
+    if (this.isOpen()) this.scheduleRenewalTimer();
   }
 
   private scheduleRenewalTimer(): void {
@@ -346,15 +325,30 @@ export class WsTransport {
     this.activeRenewalTimers = 0;
   }
 
-  private scheduleReconnect(): void {
-    if (this.reconnectTimerHandle !== null || this.connectingLock) {
-      return;
+  private schedulePingTimer(): void {
+    this.clearPingTimer();
+    this.pingTimerHandle = this.timers.setTimeout(() => {
+      this.pingTimerHandle = null;
+      if (this.isOpen() && this.hasAuthenticated) {
+        this.sendPing(getMonoNowMs() >>> 0);
+        this.schedulePingTimer();
+      }
+    }, this.pingIntervalMs);
+  }
+
+  private clearPingTimer(): void {
+    if (this.pingTimerHandle !== null) {
+      this.timers.clearTimeout(this.pingTimerHandle);
+      this.pingTimerHandle = null;
     }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimerHandle !== null || this.connectingLock) return;
     const exp = Math.min(this.reconnectAttempts, MAX_BACKOFF_EXPONENT);
-    const mult = 1 << exp;
     const baseSpan = RECONNECT_JITTER_MAX_MS - RECONNECT_JITTER_MIN_MS;
     const jitter = RECONNECT_JITTER_MIN_MS + Math.floor(this.timers.random() * baseSpan);
-    const delay = this.reconnectAttempts === 0 ? jitter : Math.min(30_000, jitter * mult);
+    const delay = this.reconnectAttempts === 0 ? jitter : Math.min(30_000, jitter * (1 << exp));
     this.reconnectAttempts += 1;
     this.reconnectTimerHandle = this.timers.setTimeout(() => {
       this.reconnectTimerHandle = null;

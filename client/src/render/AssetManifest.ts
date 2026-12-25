@@ -1,5 +1,6 @@
-import { ITEM_ID, MONSTER_ARCHETYPE } from '@rpg/shared';
+import { ENTITY_ANIM_STATE, ITEM_ID, MONSTER_ARCHETYPE } from '@rpg/shared';
 import { ProceduralRoAtlas, type SpriteSource } from './ProceduralRoAtlas.js';
+import type { BaseDir5 } from './SpriteDirections.js';
 
 export type ManifestKey =
   | 'player_novice'
@@ -62,16 +63,57 @@ export class AssetManifest {
     });
   }
 
-  getPlayerSprite(frameIdx: number, facingBack: boolean): SpriteSource {
+  getSprite(key: ManifestKey): SpriteSource | undefined {
+    const ov = this.overrides.get(key);
+    if (ov) {
+      return ov;
+    }
+    switch (key) {
+      case 'player_novice':
+        return this.procedural.getPlayerFrame(0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_poring':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.PORING, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_drops':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.DROPS, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_poporing':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.POPORING, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'drop_jellopy':
+        return this.procedural.dropJellopy;
+      case 'drop_potion':
+        return this.procedural.dropPotion;
+      case 'drop_card':
+        return this.procedural.dropCard;
+      case 'skill_soul_bolt':
+        return this.procedural.skillSoulBolt;
+      case 'skill_first_aid':
+        return this.procedural.skillFirstAid;
+      case 'skill_magnum_break':
+        return this.procedural.skillMagnumBreak;
+      default:
+        return undefined;
+    }
+  }
+
+  getPlayerSprite(
+    frameIdx: number,
+    dirOrFacingBack: BaseDir5 | boolean,
+    animState: number = ENTITY_ANIM_STATE.IDLE,
+  ): SpriteSource {
     const ov = this.overrides.get('player_novice');
     if (ov) {
       return ov;
     }
-    const frames = facingBack ? this.procedural.noviceBack : this.procedural.noviceFront;
-    return frames[frameIdx & 3] ?? frames[0]!;
+    const baseDir5: BaseDir5 =
+      typeof dirOrFacingBack === 'boolean' ? (dirOrFacingBack ? 4 : 0) : dirOrFacingBack;
+    return this.procedural.getPlayerFrame(baseDir5, animState, frameIdx);
   }
 
-  getMonsterSprite(archetype: number, frameIdx: number): SpriteSource {
+  getMonsterSprite(
+    archetype: number,
+    frameIdx: number,
+    baseDir5: BaseDir5 = 0,
+    animState: number = ENTITY_ANIM_STATE.IDLE,
+  ): SpriteSource {
     const key: ManifestKey =
       archetype === MONSTER_ARCHETYPE.DROPS
         ? 'monster_drops'
@@ -82,7 +124,7 @@ export class AssetManifest {
     if (ov) {
       return ov;
     }
-    return this.procedural.getMonsterFrame(archetype, frameIdx);
+    return this.procedural.getMonsterFrame(archetype, baseDir5, animState, frameIdx);
   }
 
   getDropSprite(itemId: number): SpriteSource {

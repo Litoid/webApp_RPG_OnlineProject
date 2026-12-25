@@ -29,9 +29,11 @@ function getMimeType(ext: string): string {
 
 export class StaticFileHandler {
   private readonly rootDir: string;
+  private readonly firebaseConfigPath: string;
 
   constructor(clientDistDir: string) {
     this.rootDir = path.resolve(clientDistDir);
+    this.firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
   }
 
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -47,6 +49,24 @@ export class StaticFileHandler {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('method not allowed');
+      return;
+    }
+
+    if (cleanPath === '/firebase-applet-config.json') {
+      if (!fs.existsSync(this.firebaseConfigPath) || fs.statSync(this.firebaseConfigPath).isDirectory()) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('{"error":"not_found"}');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      fs.createReadStream(this.firebaseConfigPath).pipe(res);
       return;
     }
 
