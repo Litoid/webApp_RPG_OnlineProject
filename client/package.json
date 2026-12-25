@@ -1,0 +1,14 @@
+{
+  "name": "@rpg/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ../shared/scripts/build-ts.mjs .",
+    "typecheck": "node ../shared/scripts/build-ts.mjs . --check"
+  },
+  "dependencies": {
+    "@rpg/shared": "0.1.0",
+    "@rpg/ghost": "0.1.0"
+  }
+}
