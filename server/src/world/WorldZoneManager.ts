@@ -22,6 +22,7 @@ export const PORTAL_ENTITY_ID_BASE = 2100;
 export const CHEST_ENTITY_ID_BASE = 2200;
 const CHEST_RESPAWN_TICKS = 600;
 const INTERACT_RANGE_TILES = 5;
+const PORTAL_TRIGGER_RADIUS_TILES = 2;
 
 export interface ZoneInteractCallbacks {
   onMapChange(slot: number, mapId: number, tx: number, ty: number): void;
@@ -171,7 +172,7 @@ export class WorldZoneManager {
       const py = players.ty[slot] ?? 0;
       for (let i = 0; i < this.portals.length; i++) {
         const p = this.portals[i];
-        if (p !== undefined && p.fromMap === mapId && p.tx === px && p.ty === py) {
+        if (p !== undefined && p.fromMap === mapId && chebyshevDistance(px, py, p.tx, p.ty) <= PORTAL_TRIGGER_RADIUS_TILES) {
           this.teleportPlayer(players, slot, p.toMap, p.destTx, p.destTy, onMapChange);
           break;
         }

@@ -81,7 +81,7 @@ export interface ItemEffectiveStats {
 export const ITEM_CATALOG: readonly ItemDef[] = [
   {
     id: ITEM_ID.JELLOPY,
-    name: 'Jellopy',
+    name: 'Astral Gel',
     kind: ITEM_KIND.MATERIAL,
     equipSlot: -1,
     stackable: true,
@@ -105,7 +105,7 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
   },
   {
     id: ITEM_ID.GOLDEN_PORING_CARD,
-    name: 'Golden Poring Card',
+    name: 'Solar Slime Relic',
     kind: ITEM_KIND.CARD,
     equipSlot: -1,
     stackable: true,
@@ -141,7 +141,7 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
   },
   {
     id: ITEM_ID.NOVICE_KNIFE,
-    name: 'Novice Knife',
+    name: 'Cadet Blade',
     kind: ITEM_KIND.WEAPON_MELEE,
     equipSlot: EQUIP_SLOT.WEAPON,
     stackable: false,

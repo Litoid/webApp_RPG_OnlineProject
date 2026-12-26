@@ -20,6 +20,18 @@ const HANDLE_KIND_SHIFT = 16;
 const HANDLE_INDEX_MASK = 0xffff;
 const MAX_AOI_RESULTS = 256;
 
+function packRecordSig(rec: Readonly<EntityRecord>): number {
+  let h = 2166136261 >>> 0;
+  h = Math.imul(h ^ (rec.tx & 0xff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.ty & 0xff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.facingAndFlags & 0xff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.animState & 0xff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.hpOrQty & 0xffff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.maxHpOrLockTicks & 0xffff), 16777619) >>> 0;
+  h = Math.imul(h ^ (rec.archetypeOrItemId & 0xff), 16777619) >>> 0;
+  return h;
+}
+
 export class SnapshotBroadcaster {
   private readonly players: PlayerPool;
   private readonly monsters: MonsterPool;
@@ -30,9 +42,11 @@ export class SnapshotBroadcaster {
   private readonly txBuf: Uint8Array;
   private readonly queryHandles: Int32Array;
   private readonly slotVisiblePrev: Uint16Array[];
+  private readonly slotSigPrev: Uint32Array[];
   private readonly slotVisiblePrevCount: Uint16Array;
   private readonly slotVisibleNext: Uint16Array;
   private readonly recordPool: EntityRecord[];
+  private readonly allScratch: EntityRecord[];
   private readonly upsertScratch: EntityRecord[];
   private readonly removeScratch: number[];
 
@@ -54,14 +68,17 @@ export class SnapshotBroadcaster {
     this.txBuf = txBuf;
     this.queryHandles = new Int32Array(MAX_AOI_RESULTS);
     this.slotVisiblePrev = new Array<Uint16Array>(players.capacity);
+    this.slotSigPrev = new Array<Uint32Array>(players.capacity);
     this.slotVisiblePrevCount = new Uint16Array(players.capacity);
     this.slotVisibleNext = new Uint16Array(MAX_AOI_RESULTS);
     this.recordPool = new Array<EntityRecord>(MAX_AOI_RESULTS);
+    this.allScratch = [];
     this.upsertScratch = [];
     this.removeScratch = [];
 
     for (let i = 0; i < players.capacity; i++) {
       this.slotVisiblePrev[i] = new Uint16Array(MAX_AOI_RESULTS);
+      this.slotSigPrev[i] = new Uint32Array(MAX_AOI_RESULTS);
     }
     for (let i = 0; i < MAX_AOI_RESULTS; i++) {
       this.recordPool[i] = {
@@ -122,18 +139,22 @@ export class SnapshotBroadcaster {
     const viewerId = this.players.entityId[slotIndex] ?? 0;
     const count = this.queryAndFillRecords(slotIndex, viewerId, tick);
     const prevIds = this.slotVisiblePrev[slotIndex];
-    if (prevIds !== undefined) {
+    const prevSigs = this.slotSigPrev[slotIndex];
+    if (prevIds !== undefined && prevSigs !== undefined) {
       for (let i = 0; i < count; i++) {
         prevIds[i] = this.slotVisibleNext[i] ?? 0;
+        const rec = this.allScratch[i];
+        prevSigs[i] = rec !== undefined ? packRecordSig(rec) : 0;
       }
     }
     this.slotVisiblePrevCount[slotIndex] = count;
-    const len = encodeS2CSnapshotFull(this.txBuf, tick, this.upsertScratch, this.upsertScratch.length);
+    const len = encodeS2CSnapshotFull(this.txBuf, tick, this.allScratch, this.allScratch.length);
     sock.sendBinary(this.txBuf.subarray(0, len));
   }
 
   broadcastTickSnapshots(currentTick: number): void {
     this.rebuildSpatialGrid(currentTick);
+    const isKeepaliveTick = currentTick % 10 === 0;
     for (let slot = 0; slot < this.players.capacity; slot++) {
       if ((this.players.active[slot] ?? 0) === 0 || (this.players.state[slot] ?? 0) !== SESSION_STATE.ACTIVE) {
         continue;
@@ -143,9 +164,12 @@ export class SnapshotBroadcaster {
       const viewerId = this.players.entityId[slot] ?? 0;
       const count = this.queryAndFillRecords(slot, viewerId, currentTick);
       const prevIds = this.slotVisiblePrev[slot];
+      const prevSigs = this.slotSigPrev[slot];
       const prevCount = this.slotVisiblePrevCount[slot] ?? 0;
+      this.upsertScratch.length = 0;
       this.removeScratch.length = 0;
-      if (prevIds !== undefined) {
+
+      if (prevIds !== undefined && prevSigs !== undefined) {
         for (let p = 0; p < prevCount; p++) {
           const id = prevIds[p] ?? 0;
           let stillVisible = false;
@@ -158,10 +182,36 @@ export class SnapshotBroadcaster {
           if (!stillVisible) this.removeScratch.push(id);
         }
         for (let n = 0; n < count; n++) {
+          const rec = this.allScratch[n];
+          if (rec === undefined) continue;
+          const sig = packRecordSig(rec);
+          let unchanged = false;
+          for (let p = 0; p < prevCount; p++) {
+            if ((prevIds[p] ?? 0) === rec.entityId) {
+              unchanged = (prevSigs[p] ?? 0) === sig;
+              break;
+            }
+          }
+          if (!unchanged) {
+            this.upsertScratch.push(rec);
+          }
+        }
+        for (let n = 0; n < count; n++) {
           prevIds[n] = this.slotVisibleNext[n] ?? 0;
+          const rec = this.allScratch[n];
+          prevSigs[n] = rec !== undefined ? packRecordSig(rec) : 0;
+        }
+      } else {
+        for (let n = 0; n < count; n++) {
+          const rec = this.allScratch[n];
+          if (rec !== undefined) this.upsertScratch.push(rec);
         }
       }
       this.slotVisiblePrevCount[slot] = count;
+
+      if (this.upsertScratch.length === 0 && this.removeScratch.length === 0 && !isKeepaliveTick) {
+        continue;
+      }
       const len = encodeS2CSnapshotDelta(
         this.txBuf,
         currentTick,
@@ -181,7 +231,7 @@ export class SnapshotBroadcaster {
       this.players.ty[slotIndex] ?? 0,
       this.queryHandles,
     );
-    this.upsertScratch.length = 0;
+    this.allScratch.length = 0;
     let writeIdx = 0;
     let viewerIncluded = false;
     for (let i = 0; i < count; i++) {
@@ -202,10 +252,9 @@ export class SnapshotBroadcaster {
         this.drops.fillEntityRecord(idx, viewerId, currentTick, rec);
       }
       this.slotVisibleNext[writeIdx] = rec.entityId;
-      this.upsertScratch.push(rec);
+      this.allScratch.push(rec);
       writeIdx += 1;
     }
-    // Guarantee the viewer's own player entity is never dropped by AOI capacity or bucket boundary
     if (
       !viewerIncluded &&
       (this.players.active[slotIndex] ?? 0) === 1 &&
@@ -217,13 +266,13 @@ export class SnapshotBroadcaster {
         this.players.fillEntityRecord(slotIndex, currentTick, rec);
         this.slotVisibleNext[targetIdx] = rec.entityId;
         if (targetIdx === writeIdx) {
-          this.upsertScratch.push(rec);
+          this.allScratch.push(rec);
           writeIdx += 1;
         } else {
-          this.upsertScratch[targetIdx] = rec;
+          this.allScratch[targetIdx] = rec;
         }
       }
     }
-    return this.zones.fillZoneEntities(viewerMap, this.recordPool, this.upsertScratch, this.slotVisibleNext, writeIdx, currentTick);
+    return this.zones.fillZoneEntities(viewerMap, this.recordPool, this.allScratch, this.slotVisibleNext, writeIdx, currentTick);
   }
 }

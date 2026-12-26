@@ -96,7 +96,7 @@ export const MAP_TABLE: readonly [MapSpec, MapSpec, MapSpec] = [
         tx: 68,
         ty: 62,
         npcKind: NPC_KIND.KAFRA_WARP,
-        name: 'Kafra Warp Officer',
+        name: 'Relay Warp Officer',
       },
     ],
     chests: [],
