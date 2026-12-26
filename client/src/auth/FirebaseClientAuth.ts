@@ -204,7 +204,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
     const title = document.createElement('div');
     title.className = 'ro-titlebar';
     const titleText = document.createElement('span');
-    titleText.textContent = 'Login · Starfields Channel';
+    titleText.textContent = 'Login · StarBeings Online Channel';
     title.appendChild(titleText);
 
     const body = document.createElement('div');
@@ -212,7 +212,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
 
     const logo = document.createElement('div');
     logo.className = 'ro-login-logo';
-    logo.textContent = 'STARFIELDS ONLINE';
+    logo.textContent = 'STARBEINGS ONLINE';
 
     const subtitle = document.createElement('div');
     subtitle.className = 'ro-login-subtitle';

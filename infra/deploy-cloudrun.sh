@@ -3,7 +3,7 @@ set -euo pipefail
 
 : "${PROJECT_ID:?PROJECT_ID environment variable is required}"
 REGION="${REGION:-us-east1}"
-SERVICE_NAME="${SERVICE_NAME:-ro-isometric-rpg}"
+SERVICE_NAME="${SERVICE_NAME:-starbeingsonline}"
 
 gcloud run deploy "${SERVICE_NAME}" \
   --source=. \

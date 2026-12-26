@@ -1,7 +1,7 @@
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: ro-isometric-rpg
+  name: starbeingsonline
 spec:
   template:
     metadata:
@@ -14,7 +14,7 @@ spec:
       containerConcurrency: 1000
       timeoutSeconds: 3600
       containers:
-        - image: gcr.io/PROJECT_ID/ro-isometric-rpg:latest
+        - image: gcr.io/PROJECT_ID/starbeingsonline:latest
           ports:
             - name: http1
               containerPort: 8080

@@ -1,0 +1,44 @@
+name: Deploy StarBeingsOnline to Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  GCP_REGION: us-east1
+  SERVICE_NAME: starbeingsonline
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stage root Dockerfile for Cloud Run build
+        run: |
+          cp infra/Dockerfile ./Dockerfile
+          cp infra/.dockerignore ./.dockerignore
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Deploy to Cloud Run from source
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE_NAME }}
+          region: ${{ env.GCP_REGION }}
+          source: .
+          flags: --port=8080 --min-instances=0 --max-instances=1 --concurrency=1000 --timeout=3600 --cpu-throttling --session-affinity --allow-unauthenticated
+
+      - name: Print live Cloud Run URL
+        run: echo "Live StarBeingsOnline URL: ${{ steps.deploy.outputs.url }}"

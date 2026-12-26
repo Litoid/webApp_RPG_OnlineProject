@@ -1,4 +1,4 @@
-# Project Context: Starfields Online (`webApp_RPG_OnlineProject`)
+# Project Context: StarBeings Online (`StarBeingsOnline`)
 
 ## Core Objective & Strict Scope
 3D isometric Ragnarok Online-inspired browser RPG (`shared`, `ghost`, `server`, `client` monorepo) deployed to Cloud Run with Firebase/Firestore persistence, Ghost-Idle lifecycle, and mobile-first UI.
