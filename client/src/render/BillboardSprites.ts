@@ -104,6 +104,7 @@ export class BillboardSprites {
     srcW = 0,
     srcH = 0,
     flashWhite = false,
+    rotRad = 0,
   ): void {
     const rw = Math.max(1, Math.round(w));
     const rh = Math.max(1, Math.round(h));
@@ -115,6 +116,7 @@ export class BillboardSprites {
       ctx.filter = 'brightness(2.2) saturate(0.25)';
     }
     ctx.translate(rx, ry);
+    if (rotRad !== 0) ctx.rotate(rotRad);
     if (skewX !== 0) ctx.transform(1, 0, skewX, 1, 0, 0);
     ctx.scale((mirrorX ? -1 : 1) * scaleX, scaleY);
     if (srcW > 0 && srcH > 0) {
@@ -221,20 +223,21 @@ export class BillboardSprites {
               ? ENTITY_ANIM_STATE.WALK
               : ent.animState;
 
-    // Grounded contact shadow directly beneath feet
+    // Grounded contact shadow directly beneath boots
     const shadowScale = sprinting ? 0.42 : 0.36;
-    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.25)' : 'rgba(8, 10, 20, 0.54)';
+    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.25)' : 'rgba(8, 10, 20, 0.58)';
     ctx.beginPath();
     ctx.ellipse(sx, sy + 2, scale * shadowScale, scale * 0.16, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const sheet = !isDead ? this.assets.getPlayerSheet() : undefined;
     const breathWave = Math.sin(nowMs * 0.0028 + ent.entityId);
-    const strideFreq = sprinting ? 0.022 : 0.015;
+    const strideFreq = sprinting ? 0.024 : 0.017;
     const walkPhase = nowMs * strideFreq + ent.entityId;
-    const strideBounce = Math.abs(Math.sin(walkPhase));
+    const strideSin = Math.sin(walkPhase);
+    const strideBounce = Math.abs(strideSin);
 
-    // Planted feet during attack/cast; grounded micro-stride when walking/running
+    // Planted feet during attack/cast; brisk 2.5D walk rock + hop-step when moving
     const atkProg = attacking ? Math.min(1, atkAge / 260) : 0;
     const atkStrike = attacking ? Math.sin(atkProg * Math.PI) : 0;
     const scaleY = isDead
@@ -242,43 +245,48 @@ export class BillboardSprites {
       : attacking
         ? 1 - atkStrike * 0.05
         : casting
-          ? 1 + Math.sin(nowMs * 0.012) * 0.018
+          ? 1 + Math.sin(nowMs * 0.012) * 0.022
           : walking
-            ? 1 - strideBounce * 0.04
-            : 1 + breathWave * 0.012;
+            ? 1 - strideBounce * (sprinting ? 0.075 : 0.05)
+            : 1 + breathWave * 0.014;
     const scaleX = isDead
       ? 1
       : attacking
         ? 1 + atkStrike * 0.05
         : walking
-          ? 1 + strideBounce * 0.022
-          : 1 - breathWave * 0.005;
+          ? 1 + strideBounce * (sprinting ? 0.045 : 0.03)
+          : 1 - breathWave * 0.006;
     const leanDir = mirrorX ? -1 : 1;
     const skewX = isDead || casting
       ? 0
       : attacking
         ? leanDir * atkStrike * 0.12
         : walking
-          ? leanDir * (sprinting ? 0.08 : 0.04)
+          ? leanDir * (sprinting ? 0.09 : 0.045)
           : 0;
+    const rotRad = isDead || attacking || casting
+      ? 0
+      : walking
+        ? strideSin * (sprinting ? 0.095 : 0.065)
+        : 0;
     const stepLift = attacking || casting
       ? 0
       : walking
-        ? Math.pow(strideBounce, 1.8) * (sprinting ? 2.2 : 1.1)
+        ? strideBounce * (sprinting ? 6.0 : 3.6)
         : 0;
     const lungeX = attacking ? (mirrorX ? 1 : -1) * atkStrike * scale * 0.14 : 0;
 
     const w = sheet ? scale * 1.32 : scale * 1.02;
     const h = sheet ? scale * 1.68 : scale * 1.28;
     const footTrim = sheet ? this.assets.getFootTrimRatio('player_novice', baseDir5, 5) : 0;
-    const footY = sy + 2 + (sheet ? footTrim * h : 1) - stepLift;
+    const footY = sy + 4 + (sheet ? footTrim * h : 1) - stepLift;
 
     if (sheet) {
       const cellW = sheet.naturalWidth / 5;
       const cellH = sheet.naturalHeight;
       this.drawAnchoredSprite(
         ctx, sheet, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX,
-        baseDir5 * cellW, 0, cellW, cellH, isFlashing,
+        baseDir5 * cellW, 0, cellW, cellH, isFlashing, rotRad,
       );
     } else {
       const frame = walking ? Math.floor(nowMs / 115) & 3 : 0;
@@ -286,7 +294,7 @@ export class BillboardSprites {
       const sprite = isDrawableSprite(candidate)
         ? candidate
         : this.assets.procedural.getPlayerFrame(baseDir5, visualState, frame);
-      this.drawAnchoredSprite(ctx, sprite, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX, 0, 0, 0, 0, isFlashing);
+      this.drawAnchoredSprite(ctx, sprite, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX, 0, 0, 0, 0, isFlashing, rotRad);
       if (!isDead && isSelf) {
         const overlayY = sy - (scaleY - 1) * h * 0.5;
         drawEquippedGearOverlay(
@@ -349,16 +357,26 @@ export class BillboardSprites {
     const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER;
     const isSlime = arch === MONSTER_ARCHETYPE.PORING || arch === MONSTER_ARCHETYPE.DROPS || arch === MONSTER_ARCHETYPE.POPORING;
     const sizeMul = isBoss ? 1.85 : arch === MONSTER_ARCHETYPE.CRAWLER ? 1.28 : arch === MONSTER_ARCHETYPE.GUNNER ? 1.32 : 1.12;
-    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.2)' : 'rgba(8, 10, 20, 0.46)';
+    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.2)' : 'rgba(8, 10, 20, 0.5)';
     ctx.beginPath(); ctx.ellipse(sx, sy + 2, scale * 0.36 * sizeMul, scale * 0.16 * sizeMul, 0, 0, Math.PI * 2); ctx.fill();
 
     const phase = nowMs * 0.0055 + ent.entityId * 1.3;
+    const walkPhase = nowMs * 0.014 + ent.entityId * 1.7;
+    const strideSin = Math.sin(walkPhase);
+    const strideBounce = Math.abs(strideSin);
     const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
-    const hoverLift = isDead ? 0 : isBoss ? Math.sin(phase * 0.7) * scale * 0.07 : isSlime && walking ? Math.abs(Math.sin(phase)) * scale * 0.08 : 0;
+    const walkLift = isDead
+      ? 0
+      : isBoss
+        ? Math.sin(phase * 0.7) * scale * 0.07
+        : walking
+          ? strideBounce * (isSlime ? scale * 0.14 : 3.2)
+          : 0;
     const breathWave = Math.sin(nowMs * 0.0032 + ent.entityId);
-    const scaleY = isDead ? 0.55 : walking ? 1 + Math.sin(phase * 2) * 0.03 : 1 + breathWave * 0.022;
-    const scaleX = isDead ? 1.15 : 1 - (scaleY - 1) * 0.6;
-    const skewX = !isDead && walking && !isSlime && !isBoss ? Math.sin(phase * 2) * 0.05 : 0;
+    const scaleY = isDead ? 0.55 : walking ? 1 - strideBounce * 0.065 : 1 + breathWave * 0.025;
+    const scaleX = isDead ? 1.15 : 1 - (scaleY - 1) * 0.65;
+    const skewX = !isDead && walking && !isSlime && !isBoss ? strideSin * 0.06 : 0;
+    const rotRad = !isDead && walking && !isBoss ? strideSin * (isSlime ? 0.08 : 0.075) : 0;
     const frame = walking ? (Math.sin(phase * 1.6) > 0 ? 1 : 0) : 0;
     const visualState = isDead ? ENTITY_ANIM_STATE.DEAD : isFlashing ? ENTITY_ANIM_STATE.HIT : ent.animState;
     const candidate = this.assets.getMonsterSprite(arch, frame, baseDir5, visualState);
@@ -371,8 +389,8 @@ export class BillboardSprites {
     const footTrim = isHiRes ? this.assets.getFootTrimRatio(this.assets.getMonsterManifestKey(arch), 0, 1) : 0;
     if (isDead && isHiRes) ctx.globalAlpha = 0.45;
     this.drawAnchoredSprite(
-      ctx, sprite, sx + recoilX, sy + 2 + footTrim * h - hoverLift, w, h, mirrorX, scaleX, scaleY, skewX,
-      0, 0, 0, 0, isFlashing,
+      ctx, sprite, sx + recoilX, sy + 4 + footTrim * h - walkLift, w, h, mirrorX, scaleX, scaleY, skewX,
+      0, 0, 0, 0, isFlashing, rotRad,
     );
     ctx.globalAlpha = 1;
 
@@ -387,14 +405,14 @@ export class BillboardSprites {
     const npcImg = this.assets.getNpcSprite(ent.archetypeOrItemId);
     const breathWave = Math.sin(nowMs * 0.0028 + ent.entityId);
 
-    ctx.fillStyle = 'rgba(8, 10, 20, 0.45)';
+    ctx.fillStyle = 'rgba(8, 10, 20, 0.48)';
     ctx.beginPath(); ctx.ellipse(sx, sy + 2, scale * 0.38, scale * 0.17, 0, 0, Math.PI * 2); ctx.fill();
 
     if (isDrawableSprite(npcImg)) {
       const w = scale * 1.38;
       const h = scale * 1.72;
       const footTrim = this.assets.getFootTrimRatio(isHealer ? 'npc_healer' : 'npc_kafra', 0, 1);
-      this.drawAnchoredSprite(ctx, npcImg, sx, sy + 2 + footTrim * h, w, h, false, 1 - breathWave * 0.006, 1 + breathWave * 0.016);
+      this.drawAnchoredSprite(ctx, npcImg, sx, sy + 4 + footTrim * h, w, h, false, 1 - breathWave * 0.006, 1 + breathWave * 0.016);
       const label = isHealer ? 'Medic Aria' : 'Relay Warp';
       const color = isHealer ? '#b6ffe0' : '#b8f2ff';
       const bg = isHealer ? 'rgba(10, 24, 30, 0.86)' : 'rgba(12, 18, 36, 0.86)';
@@ -450,7 +468,7 @@ export class BillboardSprites {
       ctx.fillStyle = '#2e3852'; ctx.fillRect(sx - w * 0.5, sy - h - 7, w, 7);
     } else {
       ctx.fillStyle = '#ffd254'; ctx.fillRect(sx - 3, sy - h * 0.55, 6, 5);
-      if (near) this.drawPillLabel(ctx, sx, sy - h - 14, 'F Open', '#fff2b0', 'rgba(12, 16, 30, 0.88)');
+      if (near) this.drawPillLabel(ctx, sx, sy - h - 14, '2× Tap Open', '#fff2b0', 'rgba(12, 16, 30, 0.88)');
     }
   }
 

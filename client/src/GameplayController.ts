@@ -3,7 +3,6 @@ import {
   COMBAT_EVENT_FLAG_BITS,
   ENTITY_KIND,
   ITEM_CATALOG,
-  MAP_ID,
   NPC_KIND,
   QUEUED_ACTION_KIND,
   SKILL_TARGET_MODE,
@@ -22,13 +21,13 @@ import type { WorldStateStore } from './net/WorldStateStore.js';
 import type { WsTransport } from './net/WsTransport.js';
 import type { AssetManifest } from './render/AssetManifest.js';
 import type { IsometricScene, SceneTapEvent } from './render/IsometricScene.js';
-import { isVaultWallTile } from './render/TwilightMaps.js';
+import { isBlockedMapTile } from './render/TwilightMaps.js';
 import type { HudController, SparkArtProvider } from './ui/HudController.js';
 
 export const KAFRA_FALLBACK_ENTITY_ID = 2002;
 const AUTO_ATTACK_CD_MS = 520;
 
-const DIR8_OFFSETS: readonly (readonly [number, number])[] = [
+export const DIR8_OFFSETS: readonly (readonly [number, number])[] = [
   [0, 1],
   [1, 1],
   [1, 0],
@@ -97,18 +96,20 @@ export function computeWasdTargetTile(
   const tx = clampTile(Math.round(baseX + wx * stepDist));
   const ty = clampTile(Math.round(baseY + wy * stepDist));
   if (tx === store.selfTx && ty === store.selfTy) return null;
-  if (store.currentMapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
+
+  const mapId = store.currentMapId;
+  if (isBlockedMapTile(mapId, tx, ty)) {
     const altX = clampTile(Math.round(baseX + wx));
     const altY = clampTile(Math.round(baseY + wy));
-    if ((altX !== store.selfTx || altY !== store.selfTy) && !isVaultWallTile(altX, altY)) {
+    if ((altX !== store.selfTx || altY !== store.selfTy) && !isBlockedMapTile(mapId, altX, altY)) {
       return { tx: altX, ty: altY };
     }
     const slideX = clampTile(Math.round(baseX + wx * 2));
-    if (slideX !== store.selfTx && !isVaultWallTile(slideX, store.selfTy)) {
+    if (slideX !== store.selfTx && !isBlockedMapTile(mapId, slideX, store.selfTy)) {
       return { tx: slideX, ty: store.selfTy };
     }
     const slideY = clampTile(Math.round(baseY + wy * 2));
-    if (slideY !== store.selfTy && !isVaultWallTile(store.selfTx, slideY)) {
+    if (slideY !== store.selfTy && !isBlockedMapTile(mapId, store.selfTx, slideY)) {
       return { tx: store.selfTx, ty: slideY };
     }
     return null;
@@ -116,7 +117,7 @@ export function computeWasdTargetTile(
   return { tx, ty };
 }
 
-// ===== AIMED SPELL CASTING FLOW (NO SILENT AUTO-AIM) =====
+// ===== AIMED SPELL CASTING FLOW (ZERO AUTO-AIM) =====
 export function fireSpellAt(
   ctx: GameplayActionContext,
   hotbarSlot: number,
@@ -160,7 +161,7 @@ export function triggerSpellSlot(
     return;
   }
 
-  // Enter aim mode: anchor to selected enemy if alive, otherwise 3 tiles ahead of facing direction
+  // Enter aim mode: anchor to explicitly selected enemy only; otherwise 3 tiles ahead of facing direction
   store.aimSpellId = spellId;
   const sel = store.selectedTargetId > 0 ? store.getEntityById(store.selectedTargetId) : undefined;
   if (sel && sel.active && sel.kind === ENTITY_KIND.MONSTER && sel.hpOrQty > 0) {
@@ -212,7 +213,7 @@ export function tickAutoAttack(ctx: GameplayActionContext, nowMs: number): void 
   store.lastAttackAtMs = nowMs;
 }
 
-// ===== CANVAS TAP: AIM CONFIRM OR 1-TAP SELECT / 2-TAP MOVE & AUTO-ATTACK =====
+// ===== CANVAS TAP: AIM CONFIRM, 1-TAP SELECT, 2-TAP INTERACT / MOVE / AUTO-ATTACK =====
 export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): void {
   const { store, scene, sound } = ctx;
   const transport = ctx.transport();
@@ -255,6 +256,11 @@ export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): 
       return;
     }
     if (ev.entity.kind === ENTITY_KIND.NPC) {
+      store.selectedTargetId = ev.entity.entityId;
+      store.selectedTx = ev.entity.tx;
+      store.selectedTy = ev.entity.ty;
+      if (ev.tapCount < 2) return;
+      scene.vfx.spawnMoveRipple(ev.entity.tx, ev.entity.ty, performance.now());
       if (ev.entity.archetypeOrItemId === NPC_KIND.KAFRA_WARP) {
         sound.playNpcChime();
         hud?.openWarpModal();
@@ -266,9 +272,14 @@ export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): 
       return;
     }
     if (ev.entity.kind === ENTITY_KIND.PORTAL || ev.entity.kind === ENTITY_KIND.CHEST) {
+      store.selectedTargetId = ev.entity.entityId;
+      store.selectedTx = ev.entity.tx;
+      store.selectedTy = ev.entity.ty;
+      if (ev.tapCount < 2) return;
+      scene.vfx.spawnMoveRipple(ev.entity.tx, ev.entity.ty, performance.now());
       if (dist <= 3) {
         transport?.sendInteract(ev.entity.entityId, 0);
-      } else if (ev.tapCount >= 2) {
+      } else {
         store.autoAttackTargetId = 0;
         ctx.submitPlayerAction({
           kind: QUEUED_ACTION_KIND.MOVE, tx: ev.entity.tx, ty: ev.entity.ty,
@@ -283,9 +294,9 @@ export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): 
       store.selectedTy = ev.entity.ty;
       if (ev.tapCount < 2) {
         if (store.autoAttackTargetId !== ev.entity.entityId) store.autoAttackTargetId = 0;
-        scene.vfx.spawnMoveRipple(ev.entity.tx, ev.entity.ty, performance.now());
         return;
       }
+      scene.vfx.spawnMoveRipple(ev.entity.tx, ev.entity.ty, performance.now());
       store.autoAttackTargetId = ev.entity.entityId;
       store.autoAttackNextAtMs = 0;
       tickAutoAttack(ctx, performance.now());
@@ -293,13 +304,19 @@ export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): 
     }
   }
 
+  // Block walking onto solid obstacles or buildings
+  if (isBlockedMapTile(store.currentMapId, ev.tile.tx, ev.tile.ty)) {
+    sound.playBlocked();
+    return;
+  }
+
   store.selectedTargetId = 0;
   store.selectedTx = ev.tile.tx;
   store.selectedTy = ev.tile.ty;
-  if (ev.tapCount < 2) {
-    scene.vfx.spawnMoveRipple(ev.tile.tx, ev.tile.ty, performance.now());
-    return;
-  }
+  // 1st tap on ground marks cyan border only; double-tap spawns confirm circle & moves
+  if (ev.tapCount < 2) return;
+
+  scene.vfx.spawnMoveRipple(ev.tile.tx, ev.tile.ty, performance.now());
   store.autoAttackTargetId = 0;
   ctx.submitPlayerAction({
     kind: QUEUED_ACTION_KIND.MOVE, tx: ev.tile.tx, ty: ev.tile.ty,

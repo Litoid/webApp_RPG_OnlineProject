@@ -172,6 +172,7 @@ html, body {
 .spark-btn-spells { border-color: #9b6bff; color: #ccb3ff; }
 .spark-btn-emote { border-color: #4dd8ff; color: #a8eeff; }
 .spark-btn-settings { border-color: #79b8ff; color: #c4e0ff; }
+.spark-btn-fs { border-color: #6ef0ff; color: #bdf6ff; }
 .ro-badge {
   padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 800; letter-spacing: 0.03em;
   border: 1px solid rgba(140, 165, 255, 0.45); background: rgba(18, 22, 52, 0.92); color: #dce4ff;
@@ -243,7 +244,6 @@ html, body {
 .spark-hb-dash { width: 46px; height: 46px; border-color: #a970ff; box-shadow: 0 4px 12px rgba(0,0,0,0.55), 0 0 10px rgba(169,112,255,0.3); }
 .spark-hb-hp { width: 44px; height: 44px; border-color: #ff5a6e; box-shadow: 0 4px 12px rgba(0,0,0,0.55), 0 0 9px rgba(255,90,110,0.28); }
 .spark-hb-mp { width: 44px; height: 44px; border-color: #4aa3ff; box-shadow: 0 4px 12px rgba(0,0,0,0.55), 0 0 9px rgba(74,163,255,0.28); }
-.spark-hb-interact { width: 48px; height: 48px; border-color: #e8be55; color: #ffe07d; box-shadow: 0 4px 12px rgba(0,0,0,0.55), 0 0 12px rgba(232,190,85,0.45); }
 .spark-hb-aim { border-color: #ffe07d !important; box-shadow: 0 0 16px rgba(255, 224, 125, 0.85) !important; transform: scale(1.08); }
 .spark-hb-cd { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; display: none; }
 .spark-hb-key {
@@ -259,6 +259,11 @@ html, body {
 .spark-joystick.spark-joystick-sprint {
   border-color: #ffe07d !important;
   box-shadow: 0 0 18px rgba(255, 224, 125, 0.6) !important;
+}
+
+/* Hide desktop keyboard shortcut badges on touch / mobile devices */
+@media (pointer: coarse), (max-width: 720px) {
+  .spark-hb-key { display: none !important; }
 }
 
 /* ===== BOTTOM-LEFT MONITOR & LOG ===== */
@@ -326,22 +331,22 @@ html, body {
   }
   .spark-hotbar::-webkit-scrollbar { display: none; }
   .spark-hb-slot { width: 44px; height: 44px; flex-shrink: 0; }
-  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 38px; height: 38px; flex-shrink: 0; }
+  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp { width: 38px; height: 38px; flex-shrink: 0; }
   .spark-joystick {
-    left: max(12px, env(safe-area-inset-left));
-    bottom: max(14px, env(safe-area-inset-bottom));
-    width: 82px; height: 82px;
+    left: max(22px, calc(env(safe-area-inset-left) + 14px));
+    bottom: max(28px, calc(env(safe-area-inset-bottom) + 20px));
+    width: 102px; height: 102px;
   }
   .ro-log-win {
-    left: calc(max(12px, env(safe-area-inset-left)) + 92px);
+    left: calc(max(22px, calc(env(safe-area-inset-left) + 14px)) + 112px);
     right: calc(max(8px, env(safe-area-inset-right)) + 56px);
     width: auto;
     max-width: none;
-    bottom: max(14px, env(safe-area-inset-bottom));
+    bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
   }
   .ro-log-body { height: 36px; }
   .spark-toast {
-    bottom: max(106px, calc(env(safe-area-inset-bottom) + 98px));
+    bottom: max(124px, calc(env(safe-area-inset-bottom) + 116px));
     font-size: 11px;
     padding: 6px 14px;
   }
@@ -365,7 +370,7 @@ html, body {
     overflow-y: visible;
     gap: 5px;
   }
-  .spark-joystick { left: max(10px, env(safe-area-inset-left)); bottom: 12px; width: 76px; height: 76px; }
-  .ro-log-win { left: 96px; right: auto; width: 210px; bottom: 10px; }
+  .spark-joystick { left: max(18px, env(safe-area-inset-left)); bottom: 16px; width: 84px; height: 84px; }
+  .ro-log-win { left: 112px; right: auto; width: 196px; bottom: 12px; }
   .ro-log-body { height: 26px; }
 }

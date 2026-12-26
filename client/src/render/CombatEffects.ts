@@ -306,7 +306,6 @@ export function drawAimMarker(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Inner crosshair or red out-of-range X
     ctx.lineWidth = inRange ? 1.5 : 2.6;
     if (inRange) {
       ctx.beginPath();
@@ -452,6 +451,68 @@ export function drawVoidNovaEffect(ctx: CanvasRenderingContext2D, x: number, y: 
     ctx.lineTo(Math.cos(ang) * r * 1.05, Math.sin(ang) * r * 1.05);
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+// ===== WARP BLINK / SHIFT DASH VFX =====
+export function drawWarpBlinkEffect(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  dx: number,
+  dy: number,
+  scale: number,
+  t: number,
+): void {
+  const a = 1 - t;
+  const rOrigin = scale * (0.35 + t * 0.72);
+  const rArrive = scale * (0.22 + t * 0.88);
+  const midY = scale * 0.42;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Origin violet burst ring
+  ctx.strokeStyle = `rgba(180, 112, 255, ${0.9 * a})`;
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, rOrigin, rOrigin * 0.56, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Glowing warp streak + afterimage pulses along path
+  ctx.strokeStyle = `rgba(110, 240, 255, ${0.72 * a})`;
+  ctx.lineWidth = Math.max(2, (1 - t) * 10);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - midY);
+  ctx.lineTo(dx, dy - midY);
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(245, 232, 255, ${0.95 * a})`;
+  ctx.lineWidth = Math.max(1.2, (1 - t) * 3.5);
+  ctx.stroke();
+
+  for (let i = 1; i <= 2; i++) {
+    const f = i / 3;
+    const ax = sx + (dx - sx) * f;
+    const ay = sy + (dy - sy) * f - midY;
+    ctx.fillStyle = `rgba(154, 108, 255, ${0.42 * a})`;
+    ctx.beginPath();
+    ctx.ellipse(ax, ay, scale * 0.22, scale * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Destination cyan arrival burst
+  ctx.fillStyle = `rgba(94, 240, 255, ${0.26 * a})`;
+  ctx.beginPath();
+  ctx.ellipse(dx, dy, rArrive * 0.8, rArrive * 0.44, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(110, 245, 255, ${0.95 * a})`;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(dx, dy, rArrive, rArrive * 0.56, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
   ctx.restore();
 }
 

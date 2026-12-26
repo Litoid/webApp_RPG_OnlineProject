@@ -17,6 +17,7 @@ import {
   drawSoulBoltEffect,
   drawTelegraphShape,
   drawVoidNovaEffect,
+  drawWarpBlinkEffect,
 } from './CombatEffects.js';
 import {
   renderCastBanners,
@@ -74,6 +75,7 @@ const EFFECT_JELLY_POP = 13;
 const EFFECT_HIT_SPARKS = 14;
 const EFFECT_CRIT_SPARKS = 15;
 const EFFECT_DUST_PUFF = 16;
+const EFFECT_WARP_BLINK = 17;
 
 export class CombatVfxLayer {
   hoverTx = -1;
@@ -125,6 +127,10 @@ export class CombatVfxLayer {
 
   spawnDustPuff(wx: number, wy: number, _dirX = 0, _dirY = 0, nowMs = performance.now()): void {
     this.spawnSkillEffect(wx, wy, EFFECT_DUST_PUFF, nowMs, wx, wy);
+  }
+
+  spawnWarpBlink(srcX: number, srcY: number, dstX: number, dstY: number, nowMs = performance.now()): void {
+    this.spawnSkillEffect(dstX, dstY, EFFECT_WARP_BLINK, nowMs, srcX, srcY);
   }
 
   spawnChestBurst(wx: number, wy: number, nowMs = performance.now()): void {
@@ -300,8 +306,8 @@ export class CombatVfxLayer {
             ? 650
             : kind === EFFECT_FROST || kind === EFFECT_JELLY_POP
               ? 540
-              : kind === EFFECT_LIGHTNING
-                ? 360
+              : kind === EFFECT_LIGHTNING || kind === EFFECT_WARP_BLINK
+                ? 380
                 : kind === EFFECT_DUST_PUFF
                   ? 420
                   : kind === EFFECT_HIT_SPARKS || kind === EFFECT_CRIT_SPARKS
@@ -323,7 +329,7 @@ export class CombatVfxLayer {
       this.drawTileDiamond(ctx, proj, this.hoverTx, this.hoverTy, 'rgba(66, 224, 255, 0.2)', '#4ae8ff');
     }
     if (store && store.selectedTx >= 0 && store.selectedTy >= 0 && store.selectedTargetId === 0) {
-      this.drawTileDiamond(ctx, proj, store.selectedTx, store.selectedTy, 'rgba(94, 240, 255, 0.14)', 'rgba(94, 240, 255, 0.72)');
+      this.drawTileDiamond(ctx, proj, store.selectedTx, store.selectedTy, 'rgba(94, 240, 255, 0.14)', 'rgba(94, 240, 255, 0.78)');
     }
     if (store?.telegraphs) {
       for (let i = 0; i < store.telegraphs.length; i++) {
@@ -462,6 +468,9 @@ export class CombatVfxLayer {
       else if (fx.kind === EFFECT_LIGHTNING) {
         const sp = proj.worldToScreen(fx.srcX, fx.srcY, 0, this.pt2);
         drawLightningArcEffect(ctx, sp.x, sp.y, p.x, p.y, scale, t);
+      } else if (fx.kind === EFFECT_WARP_BLINK) {
+        const sp = proj.worldToScreen(fx.srcX, fx.srcY, 0, this.pt2);
+        drawWarpBlinkEffect(ctx, sp.x, sp.y, p.x, p.y, scale, t);
       } else if (fx.kind === EFFECT_VOID_NOVA) drawVoidNovaEffect(ctx, p.x, p.y, scale, t);
       else if (fx.kind === EFFECT_MONSTER_SLASH) drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
       else if (fx.kind === EFFECT_HIT_SPARKS) drawHitSparksEffect(ctx, p.x, p.y, scale, t, false);

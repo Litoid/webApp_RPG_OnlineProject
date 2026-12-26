@@ -10,6 +10,7 @@ import {
   SKILL_CAST_TICKS,
   SKILL_RESULT_STATUS,
   TICK_MS,
+  clampTile,
   getMapSpec,
   isInSafeZone,
   type IGhostClientHost,
@@ -19,6 +20,7 @@ import {
 import { SoundEngine } from './audio/SoundEngine.js';
 import { promptLogin, type AuthSession } from './auth/FirebaseClientAuth.js';
 import {
+  DIR8_OFFSETS,
   buildAllItemIcons,
   buildArtProvider,
   computeWasdTargetTile,
@@ -37,6 +39,7 @@ import { WorldStateStore } from './net/WorldStateStore.js';
 import { WsTransport } from './net/WsTransport.js';
 import { AssetManifest } from './render/AssetManifest.js';
 import { IsometricScene } from './render/IsometricScene.js';
+import { isBlockedMapTile } from './render/TwilightMaps.js';
 import { HudController } from './ui/HudController.js';
 
 const SKILL_STATUS_NAMES: readonly string[] = [
@@ -74,8 +77,9 @@ async function bootstrap(): Promise<void> {
 
   const sound = new SoundEngine();
   const unlockAudio = (): void => sound.unlock();
-  document.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
-  document.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('touchend', unlockAudio, { passive: true });
+  document.addEventListener('keydown', unlockAudio, { passive: true });
 
   const store = new WorldStateStore();
   const scene = new IsometricScene(canvas, store, assets);
@@ -128,9 +132,6 @@ async function bootstrap(): Promise<void> {
     if (!transport || store.playerDead) return;
     if (action.kind === QUEUED_ACTION_KIND.MOVE) {
       transport.sendMove(action.tx, action.ty);
-      if (store.localMoveWx === 0 && store.localMoveWy === 0) {
-        scene.vfx.spawnMoveRipple(action.tx, action.ty, performance.now());
-      }
       sound.playStep();
     } else if (action.kind === QUEUED_ACTION_KIND.SKILL) {
       transport.sendUseSkill(action.slotId, action.skillId, action.targetEntityId, action.tx, action.ty);
@@ -170,8 +171,27 @@ async function bootstrap(): Promise<void> {
   const triggerDash = (): void => {
     if (store.playerDead) return;
     recordActivity();
-    const tx = store.aimTx >= 0 ? store.aimTx : store.selfTx + 3;
-    const ty = store.aimTy >= 0 ? store.aimTy : store.selfTy;
+    const nowMs = performance.now();
+    const selfEnt = store.getEntityById(store.selfId);
+    const fromX = selfEnt ? selfEnt.renderX : store.selfTx;
+    const fromY = selfEnt ? selfEnt.renderY : store.selfTy;
+    const dirIdx = store.localFacingDir8 >= 0 ? (store.localFacingDir8 & 7) : 0;
+    const [dx, dy] = DIR8_OFFSETS[dirIdx] ?? [0, 1];
+
+    // Step up to 5 tiles in facing direction, stopping before blocked obstacles
+    let tx = store.selfTx;
+    let ty = store.selfTy;
+    for (let step = 1; step <= 5; step++) {
+      const nx = clampTile(store.selfTx + dx * step);
+      const ny = clampTile(store.selfTy + dy * step);
+      if (isBlockedMapTile(store.currentMapId, nx, ny)) break;
+      tx = nx;
+      ty = ny;
+    }
+
+    store.lastDashAtMs = nowMs;
+    scene.vfx.spawnWarpBlink(fromX, fromY, tx, ty, nowMs);
+    scene.triggerShake(3.2, 120);
     transport?.sendWarpDash(tx, ty);
     sound.playWarpDash();
   };
@@ -428,6 +448,16 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  // Auto-reconnect when Chrome mobile tab resumes from background or regains network
+  const resumeConnection = (): void => {
+    if (!document.hidden && activeSession) {
+      transport?.ensureConnected();
+    }
+  };
+  document.addEventListener('visibilitychange', resumeConnection);
+  window.addEventListener('pageshow', resumeConnection);
+  window.addEventListener('online', resumeConnection);
+
   scene.setTapHandler((ev) => handleCanvasTap(actionCtx, ev));
   scene.start();
 
@@ -443,7 +473,8 @@ async function bootstrap(): Promise<void> {
       const scale = Math.min(1, moveMag) * sprintMult;
       const dir8 = scene.proj.worldVecToDir8(worldDir.wx, worldDir.wy);
       store.setLocalMoveInput(worldDir.wx * scale, worldDir.wy * scale, dir8);
-      if (joySprinting && nowMs - lastDustMs >= 180) {
+      const dustInterval = joySprinting ? 150 : 260;
+      if (nowMs - lastDustMs >= dustInterval) {
         lastDustMs = nowMs;
         const selfEnt = store.getEntityById(store.selfId);
         scene.vfx.spawnDustPuff(

@@ -6,7 +6,7 @@ import {
   remainingCooldownTicks,
 } from '@rpg/shared';
 import type { WorldStateStore } from '../net/WorldStateStore.js';
-import { createDashIcon, createFallbackItemIcon, createInteractIcon } from './HudIcons.js';
+import { createDashIcon, createFallbackItemIcon } from './HudIcons.js';
 import type { SparkArtProvider } from './HudTopLeft.js';
 
 export interface HudHotbarActions {
@@ -36,7 +36,6 @@ export class HudHotbar {
   private mpImgEl!: HTMLImageElement;
   private hpFallbackEl!: SVGSVGElement;
   private mpFallbackEl!: SVGSVGElement;
-  private interactBtn!: HTMLButtonElement;
   private spellBtns: HTMLButtonElement[] = [];
   private spellImgs: HTMLImageElement[] = [];
   private spellCds: HTMLDivElement[] = [];
@@ -121,9 +120,8 @@ export class HudHotbar {
     this.applySweep(this.hpCdEl, potFrac);
     this.applySweep(this.mpCdEl, potFrac);
 
-    // Contextual F Interact button
+    // Keep tracking nearest interactable for desktop F hotkey (no hotbar button)
     this.nearbyInteractId = this.findNearestInteractable();
-    this.interactBtn.classList.toggle('ro-hidden', this.nearbyInteractId === 0);
   }
 
   private findNearestInteractable(): number {
@@ -215,14 +213,6 @@ export class HudHotbar {
     mpBtn.append(this.mpImgEl, this.mpFallbackEl, this.mpQtyEl, this.mpCdEl, this.makeKey('E'));
     mpBtn.addEventListener('click', () => this.actions.onUsePotion(ITEM_ID.MANA_CELL));
     this.root.appendChild(mpBtn);
-
-    // Contextual F Interact button
-    this.interactBtn = this.makeCircle('btn-interact-f', 'spark-hb-slot spark-hb-interact ro-hidden', 'F: Interact');
-    this.interactBtn.append(createInteractIcon(22), this.makeKey('F'));
-    this.interactBtn.addEventListener('click', () => {
-      if (this.nearbyInteractId > 0) this.actions.onInteract(this.nearbyInteractId);
-    });
-    this.root.appendChild(this.interactBtn);
   }
 
   private makeCircle(id: string, cls: string, title: string): HTMLButtonElement {

@@ -30,6 +30,34 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XP_RADIUS = 32;
 const XP_CIRC = 2 * Math.PI * XP_RADIUS;
 
+function createFullscreenIcon(size: number): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', `${size}`);
+  svg.setAttribute('height', `${size}`);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3');
+  svg.appendChild(path);
+  return svg;
+}
+
+function toggleFullscreen(): void {
+  const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => Promise<void> };
+  const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+  if (document.fullscreenElement || doc.webkitFullscreenElement) {
+    if (document.exitFullscreen) void document.exitFullscreen().catch(() => {});
+    else if (doc.webkitExitFullscreen) void doc.webkitExitFullscreen();
+  } else {
+    if (root.requestFullscreen) void root.requestFullscreen().catch(() => {});
+    else if (root.webkitRequestFullscreen) void root.webkitRequestFullscreen();
+  }
+}
+
 // ===== TOP-LEFT REACTIVE PORTRAIT, VITALS & QUEST TRACKER =====
 export class HudTopLeft {
   readonly root: HTMLDivElement;
@@ -228,6 +256,7 @@ export class HudTopLeft {
       this.makeToggleBtn('btn-toggle-spells', 'Spellbook (K)', 'spark-btn-spells', createSpellbookIcon(16), this.actions.onToggleSpellbook),
       this.makeToggleBtn('btn-toggle-emote', 'Emotes (Enter)', 'spark-btn-emote', createEmoteIcon(16), this.actions.onToggleEmotes),
       this.makeToggleBtn('btn-toggle-settings', 'Settings (Esc)', 'spark-btn-settings', createSettingsIcon(16), this.actions.onToggleSettings),
+      this.makeToggleBtn('btn-toggle-fullscreen', 'Fullscreen', 'spark-btn-fs', createFullscreenIcon(15), toggleFullscreen),
     );
 
     vitals.append(nameRow, hpBar.bar, mpBar.bar, toggles);
