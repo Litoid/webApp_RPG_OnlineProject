@@ -12,6 +12,10 @@ export interface TileCoord {
   ty: number;
 }
 
+// World-space unit vectors for dir8 (0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW)
+const WORLD_DIR_X: readonly number[] = [0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071];
+const WORLD_DIR_Y: readonly number[] = [-1, -0.7071, 0, 0.7071, 1, 0.7071, 0, -0.7071];
+
 export class IsoProjection {
   camX = TOWN_SPAWN_TX;
   camY = TOWN_SPAWN_TY;
@@ -81,6 +85,32 @@ export class IsoProjection {
       wx: this.camX + dx,
       wy: this.camY + dy,
     };
+  }
+
+  // ===== CAMERA-RELATIVE DIRECTION TRANSFORMS =====
+  screenDirToWorldDir(sdx: number, sdy: number): { wx: number; wy: number } {
+    const rx = sdx;
+    const ry = sdy / this.tiltRatio;
+    const wx = rx * this.cosYaw + ry * this.sinYaw;
+    const wy = -rx * this.sinYaw + ry * this.cosYaw;
+    const len = Math.hypot(wx, wy);
+    if (len < 1e-5) return { wx: 0, wy: 0 };
+    return { wx: wx / len, wy: wy / len };
+  }
+
+  worldVecToDir8(wx: number, wy: number): number {
+    const angle = Math.atan2(wx, -wy);
+    return ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
+  }
+
+  worldDirToScreenDir8(dir8: number): number {
+    const idx = ((Math.round(dir8) % 8) + 8) % 8;
+    const dx = WORLD_DIR_X[idx] ?? 0;
+    const dy = WORLD_DIR_Y[idx] ?? 1;
+    const rx = dx * this.cosYaw - dy * this.sinYaw;
+    const ry = dx * this.sinYaw + dy * this.cosYaw;
+    const angle = Math.atan2(-rx, ry);
+    return ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
   }
 
   screenToTile(sx: number, sy: number): TileCoord | null {

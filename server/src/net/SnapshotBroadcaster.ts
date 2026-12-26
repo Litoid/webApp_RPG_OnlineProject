@@ -183,6 +183,7 @@ export class SnapshotBroadcaster {
     );
     this.upsertScratch.length = 0;
     let writeIdx = 0;
+    let viewerIncluded = false;
     for (let i = 0; i < count; i++) {
       const handle = this.queryHandles[i] ?? 0;
       const kind = handle >>> HANDLE_KIND_SHIFT;
@@ -192,6 +193,7 @@ export class SnapshotBroadcaster {
       if (kind === HANDLE_KIND_PLAYER) {
         if ((this.players.prog.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST) !== viewerMap) continue;
         this.players.fillEntityRecord(idx, currentTick, rec);
+        if (idx === slotIndex) viewerIncluded = true;
       } else if (kind === HANDLE_KIND_MONSTER) {
         if ((this.monsters.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST) !== viewerMap) continue;
         this.monsters.fillEntityRecord(idx, rec);
@@ -202,6 +204,25 @@ export class SnapshotBroadcaster {
       this.slotVisibleNext[writeIdx] = rec.entityId;
       this.upsertScratch.push(rec);
       writeIdx += 1;
+    }
+    // Guarantee the viewer's own player entity is never dropped by AOI capacity or bucket boundary
+    if (
+      !viewerIncluded &&
+      (this.players.active[slotIndex] ?? 0) === 1 &&
+      (this.players.state[slotIndex] ?? 0) === SESSION_STATE.ACTIVE
+    ) {
+      const targetIdx = writeIdx < MAX_AOI_RESULTS ? writeIdx : MAX_AOI_RESULTS - 1;
+      const rec = this.recordPool[targetIdx];
+      if (rec !== undefined) {
+        this.players.fillEntityRecord(slotIndex, currentTick, rec);
+        this.slotVisibleNext[targetIdx] = rec.entityId;
+        if (targetIdx === writeIdx) {
+          this.upsertScratch.push(rec);
+          writeIdx += 1;
+        } else {
+          this.upsertScratch[targetIdx] = rec;
+        }
+      }
     }
     return this.zones.fillZoneEntities(viewerMap, this.recordPool, this.upsertScratch, this.slotVisibleNext, writeIdx, currentTick);
   }

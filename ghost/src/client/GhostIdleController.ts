@@ -46,6 +46,24 @@ export class GhostIdleController implements IGhostClientController {
     return remaining > 0 ? remaining : 0;
   }
 
+  // ===== NON-QUEUED ACTIVITY RESET & WAKE =====
+  public recordActivity(): void {
+    if (this.state === SESSION_STATE.ACTIVE) {
+      this.lastInputMs = this.host.nowMs();
+      this.deferredRetryAtMs = 0;
+      this.parkRequestPending = false;
+      return;
+    }
+    if (this.state === SESSION_STATE.GHOST_IDLE) {
+      this.state = SESSION_STATE.RESYNCING;
+      this.resyncStartMs = this.host.nowMs();
+      this.channelingOverlayVisible = false;
+      this.parkRequestPending = false;
+      this.deferredRetryAtMs = 0;
+      this.host.openWakeWebSocket();
+    }
+  }
+
   public triggerGhostIdleNow(): boolean {
     if (this.state !== SESSION_STATE.ACTIVE || this.parkRequestPending) {
       return false;

@@ -210,8 +210,16 @@ export class PlayerPool {
     if ((this.dead[slotIndex] ?? 0) === 1) {
       return;
     }
-    this.targetTx[slotIndex] = clampTile(tx);
-    this.targetTy[slotIndex] = clampTile(ty);
+    const clampedTx = clampTile(tx);
+    const clampedTy = clampTile(ty);
+    const cx = this.tx[slotIndex] ?? TOWN_SPAWN_TX;
+    const cy = this.ty[slotIndex] ?? TOWN_SPAWN_TY;
+    if (clampedTx !== cx || clampedTy !== cy) {
+      this.facing[slotIndex] = computeFacingDirection(cx, cy, clampedTx, clampedTy);
+      this.dirtyMask[slotIndex] = 1;
+    }
+    this.targetTx[slotIndex] = clampedTx;
+    this.targetTy[slotIndex] = clampedTy;
   }
 
   getSkillReadyTick(slotIndex: number, skillSlotId: number): number {
@@ -322,7 +330,7 @@ export class PlayerPool {
           const ny = cy + dy;
           this.tx[i] = nx;
           this.ty[i] = ny;
-          this.facing[i] = computeFacingDirection(dx, dy);
+          this.facing[i] = computeFacingDirection(cx, cy, nx, ny);
           this.animState[i] = ENTITY_ANIM_STATE.WALK;
           this.moveCooldown[i] = MOVE_TICKS_PER_TILE - 1;
           this.dirtyMask[i] = 1;
