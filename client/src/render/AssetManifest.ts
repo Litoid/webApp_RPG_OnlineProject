@@ -1,11 +1,13 @@
 // made by alienGraphs | client/src/render/AssetManifest.ts
-import { ENTITY_ANIM_STATE, ITEM_ID, MONSTER_ARCHETYPE } from '@rpg/shared';
+import { ENTITY_ANIM_STATE, ITEM_ID, MONSTER_ARCHETYPE, NPC_KIND } from '@rpg/shared';
 import { ProceduralRoAtlas, type SpriteSource } from './ProceduralRoAtlas.js';
 import { SparkArtAtlas, type PortraitMood } from './SparkArtAtlas.js';
 import type { BaseDir5 } from './SpriteDirections.js';
 
 export type ManifestKey =
   | 'player_novice'
+  | 'npc_kafra'
+  | 'npc_healer'
   | 'monster_poring'
   | 'monster_drops'
   | 'monster_poporing'
@@ -108,6 +110,23 @@ export class AssetManifest {
       default:
         return undefined;
     }
+  }
+
+  getPlayerSheet(): HTMLImageElement | undefined {
+    const ov = this.overrides.get('player_novice');
+    if (ov && ov.complete && ov.naturalWidth >= ov.naturalHeight * 3) {
+      return ov;
+    }
+    return undefined;
+  }
+
+  getNpcSprite(npcKind: number): HTMLImageElement | undefined {
+    const key: ManifestKey = npcKind === NPC_KIND.HEALER ? 'npc_healer' : 'npc_kafra';
+    const ov = this.overrides.get(key);
+    if (ov && ov.complete && ov.naturalWidth > 0) {
+      return ov;
+    }
+    return undefined;
   }
 
   getPlayerSprite(
