@@ -68,7 +68,7 @@ export function createGuestSession(preferredName?: string): AuthSession {
   const hex = randomHex(6);
   const uid = `guest_${hex}`;
   const cleanName = (preferredName ?? '').trim().slice(0, 18);
-  const displayName = cleanName.length > 0 ? cleanName : `Novice_${hex.slice(0, 4).toUpperCase()}`;
+  const displayName = cleanName.length > 0 ? cleanName : `Drifter_${hex.slice(0, 4).toUpperCase()}`;
   const idToken = `guest:${hex}`;
   return {
     uid,
@@ -89,7 +89,7 @@ function hasAutoGuestParam(): boolean {
 
 function toAuthSession(user: FirebaseUserLike, token: string, fallbackName: string, isGuest: boolean): AuthSession {
   const cleanFallback = fallbackName.trim().slice(0, 18);
-  const defaultName = cleanFallback.length > 0 ? cleanFallback : `Adventurer_${user.uid.slice(0, 4)}`;
+  const defaultName = cleanFallback.length > 0 ? cleanFallback : `Drifter_${user.uid.slice(0, 4).toUpperCase()}`;
   return {
     uid: user.uid,
     displayName: user.displayName && user.displayName.trim().length > 0 ? user.displayName : defaultName,
@@ -216,7 +216,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
 
     const subtitle = document.createElement('div');
     subtitle.className = 'ro-login-subtitle';
-    subtitle.textContent = 'Isometric 10 Hz Classic Sandbox';
+    subtitle.textContent = 'Isometric 2.5D Action RPG';
 
     const nameLabel = document.createElement('label');
     nameLabel.className = 'ro-login-label';
@@ -225,7 +225,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.maxLength = 18;
-    nameInput.placeholder = 'Novice';
+    nameInput.placeholder = 'Star Drifter';
     nameInput.className = 'ro-input';
 
     const btnRow = document.createElement('div');

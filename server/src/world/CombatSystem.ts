@@ -114,22 +114,6 @@ export class CombatSystem {
   }
 
   private resolveSkillSpec(slotId: number, skillId: number) {
-    const slotSpec = getSkillBySlot(slotId);
-    if (slotSpec !== undefined && slotSpec.skillId === skillId) {
-      return {
-        skillId: slotSpec.skillId,
-        targetMode: slotSpec.targetMode,
-        rangeTiles: slotSpec.rangeTiles,
-        aoeRadiusTiles: slotSpec.aoeRadiusTiles,
-        cooldownTicks: slotSpec.cooldownTicks,
-        spCost: slotSpec.spCost,
-        power: slotSpec.power,
-        offensive: slotSpec.offensive,
-        element: 0,
-        shape: 0,
-        isSpellbook: false,
-      };
-    }
     const spell = getSpellById(skillId);
     if (spell !== undefined) {
       return {
@@ -144,6 +128,22 @@ export class CombatSystem {
         element: spell.element,
         shape: spell.shape,
         isSpellbook: true,
+      };
+    }
+    const slotSpec = getSkillBySlot(slotId);
+    if (slotSpec !== undefined && slotSpec.skillId === skillId) {
+      return {
+        skillId: slotSpec.skillId,
+        targetMode: slotSpec.targetMode,
+        rangeTiles: slotSpec.rangeTiles,
+        aoeRadiusTiles: slotSpec.aoeRadiusTiles,
+        cooldownTicks: slotSpec.cooldownTicks,
+        spCost: slotSpec.spCost,
+        power: slotSpec.power,
+        offensive: slotSpec.offensive,
+        element: 0,
+        shape: 0,
+        isSpellbook: false,
       };
     }
     return undefined;
