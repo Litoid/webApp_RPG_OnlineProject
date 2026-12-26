@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/input/GridPicker.ts
 import { ENTITY_KIND } from '@rpg/shared';
 import type { ClientEntity, WorldStateStore } from '../net/WorldStateStore.js';
 import type { IsoProjection, ScreenPoint, TileCoord } from '../render/IsoProjection.js';

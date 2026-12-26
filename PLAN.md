@@ -361,3 +361,57 @@ Every acceptance check below must be automated in `tests/` (`T5`) and pass befor
      - `4003 (SERVER_DRAINING)` or `1006` abnormal drop while `SESSION_STATE === ACTIVE` → reconnects after jitter `d` where `1000 <= d <= 5000`, using exponential backoff + cap on repeated failures and **at most 1** in-flight `WebSocket` constructor at any instant (`connectingLock` guard).
 2. **45-Minute Renewal Timer Leak Prevention**:
    - Run 3 consecutive simulated 45-minute renewals (`t = 45m, 90m, 135m`); assert active renewal timer count stays strictly `1` (old socket's timer and `onclose` listener detached before retirement) and active server socket count for that UID returns to `1` within `100ms` of `S2C_RENEW_ACK`.
+
+---
+
+## 4. Phase 3 — Starfields Online (Space Warriors Evolution)
+
+Adapts the Unity Spark *Space Warriors Online* twilight sci-fi fantasy prototype onto our authoritative 10 Hz multiplayer engine, Ghost-Idle lifecycle, and Firebase/Firestore persistence.
+
+### 4.1 Multi-Zone Separate Maps (`shared/src/constants/MapTable.ts`)
+Three separate `128×128` zones connected by glowing portals and Kafra Warp NPC (every player, monster, drop, NPC, portal, and chest carries a `mapId` so snapshots only stream the player's active zone):
+- **`MAP_ID.STARHAVEN_BASE = 0` (Safe Town / Outpost Hub)**: Entire map is a safe sanctuary. Twilight huts with warm glowing windows, lantern posts, Starlight Beacon fountain at `(64, 64)`, cobblestone paths, **Medic Aria (Healer NPC)** at `(60, 62)`, **Kafra Warp Officer NPC** at `(68, 62)` (save point + quick warp), and North Portal `(64, 48)` → `Nebula Outpost`.
+- **`MAP_ID.NEBULA_OUTPOST = 1` (Open + Ruined Battlefield)**: Large open-and-ruined alien world (`128×128`) featuring central outpost arrival camp `[48..79]` surrounded by distinct open & ruined sectors: Crystal Grove (NW glowing cyan crystal clusters), Ancient Ruins (North pillars & ruin walls), Cave Mouth (North portal to Void Vault), Alien Forest (West spiky teal trees), Industrial Pipe Works (East dark metal pipes), and Mushroom Marsh (SE glowing magenta mushrooms). Populated with **Crawlers** (melee + telegraphed leap slam), **Gunners** (ranged + telegraphed red beam line), **Hive Pods** (spawns Crawler adds + spore burst), and 4 placed alloy **Treasure Chests** (`F` / tap to open).
+- **`MAP_ID.VOID_VAULT = 2` (Enclosed Dungeon + Chests + Boss)**: Dark twilight stone dungeon (`#1A1D28` walls, wall torches, stone pillars, sealed room doors that open when room enemies fall), 3 Treasure Chests, Crawlers/Gunners/Hive Pods, and the **Void Weaver Boss** in the northern Sanctum (alternates AoE ground slams, laser sweeps, and Crawler summons; guaranteed rare drops + chest).
+
+### 4.2 Controls, Direct-Tap Normal Attack & Elemental Spellbook
+- **Movement & Aim**: Pure `WASD` + mobile virtual thumbstick movement with cursor ground-aim (and right-drag camera yaw orbit + wheel/pinch zoom). `Shift` (or purple Warp button) performs a 4-tile invulnerable Warp Dash (`0.9s` cooldown, cancels cast).
+- **Direct Tap/Click Normal Attack**: Tapping/clicking an enemy performs a **normal attack** (`0x09 C2S_BASIC_ATTACK`): close-range melee (`range = 2` tiles) when unarmed or wielding a Novice Knife/Sword, or ranged energy bolt (`range = 8` tiles) when wielding a Staff or Bow!
+- **12 Elemental Spells (`shared/src/constants/SpellbookTable.ts`)**: 4 elements × 3 spells (max Lv.5, 1 skill point/level, `Lv Up -/+ Reset OK`, assign any 4 learned spells to circular hotbar slots `1`–`4`):
+  - **Fire**: `1` Fireball (circle AoE + burn), `2` Firewall (burning line barrier), `3` Meteora (multi-meteor circle + fire patch).
+  - **Ice**: `4` Ice Shards (50° cone chill), `5` Ice Armor (self buff + freeze attackers), `6` Blizzard (chill/freeze storm circle).
+  - **Lightning**: `7` Lightning Ray (long beam + paralyze), `8` Thunderstorm (self buff + sky bolts), `9` Sparklings (orbiting spirits).
+  - **Void**: `10` Gravity Orb (pull + execute), `11` Void Comet (floating rift turret), `12` Quantum Void (vulnerability + slow zone).
+  - Phase 1–2 slots (`SKILL_SLOTS[0..2]`) remain backwards-compatible for existing tests while Phase 3 clients use the full 4-slot hotbar + `Q` Health Tonic / `E` Mana Cell (`3s` shared cooldown).
+
+### 4.3 RO 6-Stat Allocation, Gear Affixes, Compare Cards & Social Polish
+- **RO Stats (`shared/src/constants/StatsMath.ts`)**: `STR`, `AGI`, `VIT`, `INT`, `DEX`, `LUK` with tiered growth `tiered(n) = Σ(1 + floor((i-1)/5))`, 5 stat points per level, `base | green gear` display, hexagon radar chart, pending `-/+`, `Reset`, `OK`, and full derived totals (`HP, MP, Atk, Def, M.Atk, M.Def, Hit, Evasion, Critical, Move Spd, Cooldown, Carry, Drop bonus, Lucky dodge`).
+- **Items & Equipment (`shared/src/constants/ItemCatalog.ts`)**: `6×2` (12-slot) Bag + 5 Equipment slots (`Weapon/Staff`, `Armor`, `Headgear`, `Ring 1`, `Ring 2`), rarity tiers (`White`, `Blue`, `Gold`, `Purple`) with prefixes (`Charged`, `Astral`, `Void-touched`) and stat affixes, usable potions (`Health Tonic`, `Mana Cell`), Novice Knife / Apprentice Staff / Starwood Staff / Hunter Bow / Cotton Shirt / Astral Coat / Rune Circlet / Comet Hat / Void Helm / Star Ring / Golden Card, side-by-side **Upgrade / Downgrade Compare Cards**, and interactive **Treasure Chests** (`F` / tap).
+- **Dark-Navy Twilight HUD & Social Polish**:
+  - Top-left: 150px circular chibi Magician portrait with golden clockwise XP ring + level badge + mood states, HP/MP bars, icon toggles (Bag, Stats, Spellbook, Emotes, Settings), collapsible Quest Tracker (`Purge the Outpost` → `Break the Hive` → `Defeat the Void Weaver`).
+  - Top-right: Live twilight Minimap with zone name & `+`/`-` zoom.
+  - Bottom-left: Mobile virtual thumbstick + translucent Chat/Combat Log + compact permanent FPS/ping/traffic monitor.
+  - Bottom-right: Circular hotbar (`Shift` Warp, Spells `1`–`4`, `Q` HP Potion, `E` MP Potion) with radial cooldown sweeps.
+  - Multiplayer social: Overhead player nameplates, overhead chat bubbles, and Emote Wheel icons above characters' heads!
+
+### 4.4 Phase 3 Binary Protocol Extensions (`0x09..0x0F`, `0x8C..0x90`)
+- `0x09 C2S_BASIC_ATTACK` (`5B`): `op, u16 targetEntityId, u8 tx, u8 ty`
+- `0x0A C2S_USE_ITEM` (`4B`): `op, u8 bagSlot, u8 action (0=USE,1=EQUIP,2=UNEQUIP,3=DROP), u8 equipSlot`
+- `0x0B C2S_ALLOC_STATS` (`8B`): `op, u8 dStr, u8 dAgi, u8 dVit, u8 dInt, u8 dDex, u8 dLuk, u8 flags`
+- `0x0C C2S_SPELLBOOK_OP` (`5B`): `op, u8 action (0=LEVEL_UP,1=ASSIGN_HOTBAR), u8 spellId, u8 hotbarSlot, u8 delta`
+- `0x0D C2S_INTERACT` (`5B`): `op, u16 targetEntityId, u8 action (0=DEFAULT,1..3=WARP_MAP,4=SET_SAVE), u8 param`
+- `0x0E C2S_WARP_DASH` (`3B`): `op, u8 tx, u8 ty`
+- `0x0F C2S_CHAT_EMOTE` (`4+NB`): `op, u8 kind (0=CHAT,1=EMOTE), u8 emoteId, u8 textLen, utf8 text`
+- `0x8C S2C_PROGRESSION_SYNC` (`54B`): full stats, level/exp/expNext, statPoints/skillPoints, 5 equip slots+rarities, 4 hotbar spells, 12 spell levels, quest state, mapId
+- `0x8D S2C_MAP_CHANGE` (`6B`): `op, u8 mapId, u8 tx, u8 ty, u8 saveMapId, u8 flags`
+- `0x8E S2C_TELEGRAPH` (`10B`): `op, u16 casterId, u8 shape, u8 tx, u8 ty, u8 radiusOrLen, u8 durationTicks, u8 colorKind, u8 dir`
+- `0x8F S2C_CHAT_EMOTE` (`6+NB`): `op, u16 senderEntityId, u8 kind, u8 emoteId, u8 textLen, utf8 text`
+- `0x90 S2C_CHEST_OPEN` (`5B`): `op, u16 chestEntityId, u8 tx, u8 ty`
+
+### 4.5 Phase 3 Swarm Zero-Collision Ownership (`gemini-helium-medium`)
+- **Wave 0 (`worker-shared`)**: `shared/src/**` (MapTable, SpellbookTable, ItemCatalog, StatsMath, EntityTable, PacketIds, PacketStructs, Phase3Codecs, index.ts).
+- **Wave 1 (`worker-server`)**: `server/src/**` (multi-map zones, NPCs, portals, chests, Void Weaver boss, telegraphs, basic melee/ranged attack, 12-spell execution, RO stats, equipment/potions, chat/emotes, Firestore persistence fields).
+- **Wave 1 (`worker-client-render`)**: `client/src/render/**`, `client/src/input/**`, `client/src/audio/**` (twilight Diablo-lit 3-map renderer, lantern glow, crystals/mushrooms/huts/dungeon walls/portals/chests, chibi magician + Crawler/Gunner/HivePod/VoidWeaver sprites, painted portrait & 12 spell icons, telegraphs/aim markers/chat bubbles/emotes, WASD + virtual thumbstick + direct-tap attack).
+- **Wave 1 (`worker-client-ui`)**: `client/src/net/**`, `client/src/ui/**` (WorldStateStore progression/map/social state, WsTransport Phase 3 packets, dark-navy Spark HUD, Portrait XP ring, circular hotbar, hex radar Stats window, 6×2 Inventory + 5 Equip slots + Upgrade/Downgrade compare cards, 12-spell Spellbook window, Quest Tracker, Warp NPC modal, Emote wheel & Settings).
+- **Wave 2 (`worker-integrator`)**: `client/src/main.ts`, `client/index.html`, `tests/phase3-evolution.test.ts` (full wiring, verification, and acceptance tests).
+

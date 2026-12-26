@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/index.ts
 import { GhostParkCoordinator } from '@rpg/ghost';
 import { createWorldRuntime } from './net/WorldRuntime.js';
 

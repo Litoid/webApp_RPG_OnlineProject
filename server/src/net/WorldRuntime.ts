@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/net/WorldRuntime.ts
 import http from 'node:http';
 import type { IGhostServerParkCoordinator } from '@rpg/shared';
 import { FirebaseTokenVerifier } from '../auth/FirebaseTokenVerifier.js';
@@ -12,6 +13,7 @@ import { MonsterPool } from '../world/MonsterPool.js';
 import { PlayerPool } from '../world/PlayerPool.js';
 import { SpatialHashGrid } from '../world/SpatialHashGrid.js';
 import { TickLoop } from '../world/TickLoop.js';
+import { WorldZoneManager } from '../world/WorldZoneManager.js';
 import { Rfc6455Server } from './Rfc6455Server.js';
 import { StaticFileHandler } from './StaticFileHandler.js';
 import { WsGateway } from './WsGateway.js';
@@ -25,6 +27,7 @@ export interface WorldRuntime {
   readonly monsters: MonsterPool;
   readonly drops: DropPool;
   readonly spatialGrid: SpatialHashGrid;
+  readonly zones: WorldZoneManager;
   readonly persistence: FirestoreWriteCoalescer;
   readonly tickLoop: TickLoop;
   start(): Promise<number>;
@@ -55,6 +58,7 @@ export function createWorldRuntime(
   const monsters = new MonsterPool();
   const drops = new DropPool();
   const spatialGrid = new SpatialHashGrid();
+  const zones = new WorldZoneManager();
   const persistence = new FirestoreWriteCoalescer(
     overrides?.persistenceStore ?? createDefaultPersistenceStore(),
     config.maxActivePlayers,
@@ -69,14 +73,22 @@ export function createWorldRuntime(
       (slot) => gatewayRef?.sendVitalsSyncForSlot(slot),
       (slot) => monsters.clearAggroForPlayer(slot),
     );
+    gatewayRef?.stepPortals(tickNumber);
     gatewayRef?.stepActiveCasts(tickNumber);
-    monsters.stepMonsters(tickNumber, players, (srcId, dstId, hpDelta, newHp, flags) => {
-      gatewayRef?.broadcastCombatEvent(srcId, dstId, 0, hpDelta, newHp, flags);
-      const dstSlot = players.findSlotByEntityId(dstId);
-      if (dstSlot >= 0) {
-        gatewayRef?.sendVitalsSyncForSlot(dstSlot);
-      }
-    });
+    monsters.stepMonsters(
+      tickNumber,
+      players,
+      (srcId, dstId, hpDelta, newHp, flags) => {
+        gatewayRef?.broadcastCombatEvent(srcId, dstId, 0, hpDelta, newHp, flags);
+        const dstSlot = players.findSlotByEntityId(dstId);
+        if (dstSlot >= 0) {
+          gatewayRef?.sendVitalsSyncForSlot(dstSlot);
+        }
+      },
+      (mapId, shape, color, srcTx, srcTy, dstTx, dstTy, radius, durationTicks, casterId) => {
+        gatewayRef?.broadcastTelegraph(mapId, shape, color, srcTx, srcTy, dstTx, dstTy, radius, durationTicks, casterId);
+      },
+    );
     drops.stepDrops(tickNumber);
     gatewayRef?.broadcastTickSnapshots(tickNumber);
   });
@@ -88,6 +100,7 @@ export function createWorldRuntime(
     monsters,
     drops,
     spatialGrid,
+    zones,
     persistence,
     ghostCoordinator,
     getCurrentTick: () => tickLoop.getCurrentTick(),
@@ -103,6 +116,7 @@ export function createWorldRuntime(
     monsters,
     drops,
     spatialGrid,
+    zones,
     persistence,
     tickLoop,
     start(): Promise<number> {

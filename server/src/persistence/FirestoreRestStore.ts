@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/persistence/FirestoreRestStore.ts
 import {
   InMemoryPersistenceStore,
   type ICharacterPersistenceStore,

@@ -1,11 +1,15 @@
-import type { WorldStateStore } from '../net/WorldStateStore.js';
+// made by alienGraphs | client/src/render/CombatVfxLayer.ts
+import { getSpellById } from '@rpg/shared';
 import {
+  drawAimMarker,
   drawFirstAidEffect,
   drawJellyPopEffect,
   drawMagicCircle,
   drawMagnumBreakEffect,
   drawMonsterSlashEffect,
+  drawProjectileBolt,
   drawSoulBoltEffect,
+  drawTelegraphShape,
 } from './CombatEffects.js';
 import {
   renderCastBanners,
@@ -16,12 +20,24 @@ import {
   type DamagePop,
 } from './CombatPopLayer.js';
 import type { IsoProjection, ScreenPoint } from './IsoProjection.js';
+import { getSelfWorldPos, type RenderStoreView } from './RenderStoreView.js';
 
 interface SkillEffect {
   active: boolean;
   wx: number;
   wy: number;
   kind: number;
+  startedAtMs: number;
+  durationMs: number;
+}
+
+interface Projectile {
+  active: boolean;
+  srcX: number;
+  srcY: number;
+  dstX: number;
+  dstY: number;
+  color: string;
   startedAtMs: number;
   durationMs: number;
 }
@@ -37,6 +53,7 @@ const MAX_POPS = 48;
 const MAX_BANNERS = 16;
 const MAX_EFFECTS = 32;
 const MAX_CASTS = 24;
+const MAX_PROJ = 24;
 const EFFECT_MONSTER_SLASH = 10;
 const EFFECT_JELLY_POP = 11;
 
@@ -48,8 +65,10 @@ export class CombatVfxLayer {
   private readonly banners: CastBanner[] = [];
   private readonly effects: SkillEffect[] = [];
   private readonly casts: ActiveCast[] = [];
+  private readonly projectiles: Projectile[] = [];
   private readonly ripple: MoveRipple = { active: false, tx: 0, ty: 0, startedAtMs: 0 };
   private readonly pt: ScreenPoint = { x: 0, y: 0, depth: 0 };
+  private readonly pt2: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly ptA: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly ptB: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly ptC: ScreenPoint = { x: 0, y: 0, depth: 0 };
@@ -69,6 +88,9 @@ export class CombatVfxLayer {
     for (let i = 0; i < MAX_CASTS; i++) {
       this.casts.push({ active: false, entityId: 0, skillId: 1, startedAtMs: 0, durationMs: 500 });
     }
+    for (let i = 0; i < MAX_PROJ; i++) {
+      this.projectiles.push({ active: false, srcX: 0, srcY: 0, dstX: 0, dstY: 0, color: '#5ee8ff', startedAtMs: 0, durationMs: 240 });
+    }
   }
 
   setHoverTile(tx: number, ty: number): void {
@@ -81,6 +103,28 @@ export class CombatVfxLayer {
     this.ripple.tx = tx;
     this.ripple.ty = ty;
     this.ripple.startedAtMs = nowMs;
+  }
+
+  spawnChestBurst(wx: number, wy: number, nowMs = performance.now()): void {
+    this.spawnSkillEffect(wx, wy, 2, nowMs);
+    this.spawnTextPop(wx, wy, 'LOOT!', '#ffdf66', nowMs);
+  }
+
+  spawnProjectile(srcX: number, srcY: number, dstX: number, dstY: number, color = '#6ef0ff', nowMs = performance.now()): void {
+    for (let i = 0; i < MAX_PROJ; i++) {
+      const slot = this.projectiles[i];
+      if (slot && !slot.active) {
+        slot.active = true;
+        slot.srcX = srcX;
+        slot.srcY = srcY;
+        slot.dstX = dstX;
+        slot.dstY = dstY;
+        slot.color = color;
+        slot.startedAtMs = nowMs;
+        slot.durationMs = 240;
+        break;
+      }
+    }
   }
 
   startEntityCast(entityId: number, skillId: number, durationMs = 500, nowMs = performance.now()): void {
@@ -118,6 +162,10 @@ export class CombatVfxLayer {
     targetDied: boolean,
     nowMs = performance.now(),
   ): void {
+    if (Math.hypot(dstX - srcX, dstY - srcY) > 1.8 && !isHeal) {
+      const color = skillId === 1 ? '#ff8240' : skillId === 7 ? '#ffe05c' : skillId >= 10 ? '#b868ff' : '#6ef0ff';
+      this.spawnProjectile(srcX, srcY, dstX, dstY, color, nowMs);
+    }
     if (isHeal || skillId === 2) {
       this.spawnSkillEffect(dstX, dstY, 2, nowMs);
       this.spawnSkillBanner(srcX, srcY, 2, nowMs);
@@ -135,12 +183,33 @@ export class CombatVfxLayer {
     }
   }
 
+  spawnTextPop(wx: number, wy: number, text: string, color: string, nowMs = performance.now()): void {
+    const slot = this.pops[this.popCursor % MAX_POPS];
+    this.popCursor += 1;
+    if (!slot) return;
+    slot.active = true;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.text = text;
+    slot.color = color;
+    slot.isCrit = false;
+    slot.startedAtMs = nowMs;
+    slot.durationMs = 850;
+    slot.arcOffset = ((this.popCursor % 5) - 2) * 8;
+  }
+
+  spawnMissedPop(wx: number, wy: number, nowMs = performance.now()): void {
+    this.spawnTextPop(wx, wy, 'Miss', '#c8d2e8', nowMs);
+  }
+
+  spawnLuckyPop(wx: number, wy: number, nowMs = performance.now()): void {
+    this.spawnTextPop(wx, wy, 'LUK!', '#7dffb2', nowMs);
+  }
+
   spawnDamagePop(wx: number, wy: number, hpDelta: number, nowMs: number, isCrit = false): void {
     const slot = this.pops[this.popCursor % MAX_POPS];
     this.popCursor += 1;
-    if (!slot) {
-      return;
-    }
+    if (!slot) return;
     const isHeal = hpDelta > 0;
     slot.active = true;
     slot.wx = wx;
@@ -154,10 +223,9 @@ export class CombatVfxLayer {
   }
 
   spawnSkillBanner(wx: number, wy: number, skillId: number, nowMs: number): void {
-    const label =
-      skillId === 2 ? 'First Aid !!' : skillId === 3 ? 'Magnum Break !!' : 'Soul Bolt !!';
-    const color =
-      skillId === 2 ? '#80ffaa' : skillId === 3 ? '#ff9f5e' : '#8ed6ff';
+    const spell = getSpellById(skillId);
+    const label = spell ? `${spell.name} !!` : skillId === 2 ? 'First Aid !!' : skillId === 3 ? 'Magnum Break !!' : 'Soul Bolt !!';
+    const color = skillId === 2 ? '#80ffaa' : skillId === 3 ? '#ff9f5e' : '#8ed6ff';
     for (let i = 0; i < MAX_BANNERS; i++) {
       const slot = this.banners[i];
       if (slot && !slot.active) {
@@ -192,10 +260,30 @@ export class CombatVfxLayer {
     ctx: CanvasRenderingContext2D,
     proj: IsoProjection,
     nowMs: number,
-    store?: WorldStateStore,
+    store?: RenderStoreView,
   ): void {
+    const scale = proj.getTileScale();
     if (this.hoverTx >= 0 && this.hoverTy >= 0) {
-      this.drawTileDiamond(ctx, proj, this.hoverTx, this.hoverTy, 'rgba(66, 224, 255, 0.25)', '#4ae8ff');
+      this.drawTileDiamond(ctx, proj, this.hoverTx, this.hoverTy, 'rgba(66, 224, 255, 0.2)', '#4ae8ff');
+    }
+    if (store?.telegraphs) {
+      for (let i = 0; i < store.telegraphs.length; i++) {
+        const tg = store.telegraphs[i]!;
+        const sp = proj.worldToScreen(tg.srcTx, tg.srcTy, 0, this.pt);
+        const dp = proj.worldToScreen(tg.dstTx, tg.dstTy, 0, this.pt2);
+        const progress = (nowMs - tg.startMs) / Math.max(100, tg.durationMs);
+        if (progress <= 1.08) {
+          drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), progress);
+        }
+      }
+    }
+    if (store && store.aimSpellId && store.aimSpellId > 0) {
+      const spDef = getSpellById(store.aimSpellId);
+      const selfPos = getSelfWorldPos(store);
+      const sp = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
+      const dp = proj.worldToScreen(store.aimTx ?? this.hoverTx, store.aimTy ?? this.hoverTy, 0, this.pt2);
+      const r = spDef ? Math.max(1, spDef.aoeRadiusTiles) * scale : scale * 1.5;
+      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r);
     }
     if (this.ripple.active) {
       const age = nowMs - this.ripple.startedAtMs;
@@ -204,33 +292,22 @@ export class CombatVfxLayer {
       } else {
         const t = age / 500;
         const p = proj.worldToScreen(this.ripple.tx, this.ripple.ty, 0, this.pt);
-        const r = proj.getTileScale() * (0.2 + t * 0.55);
+        const r = scale * (0.2 + t * 0.55);
         ctx.save();
         ctx.strokeStyle = `rgba(98, 255, 148, ${1 - t})`;
         ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r, r * 0.56, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
     }
     if (store) {
-      const scale = proj.getTileScale();
       for (let i = 0; i < MAX_CASTS; i++) {
         const c = this.casts[i];
-        if (!c || !c.active) {
-          continue;
-        }
+        if (!c || !c.active) continue;
         const age = nowMs - c.startedAtMs;
-        if (age >= c.durationMs) {
-          c.active = false;
-          continue;
-        }
+        if (age >= c.durationMs) { c.active = false; continue; }
         const ent = store.getEntityById(c.entityId);
-        if (!ent) {
-          c.active = false;
-          continue;
-        }
+        if (!ent) { c.active = false; continue; }
         const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
         drawMagicCircle(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
       }
@@ -241,8 +318,16 @@ export class CombatVfxLayer {
     ctx: CanvasRenderingContext2D,
     proj: IsoProjection,
     nowMs: number,
-    store?: WorldStateStore,
+    store?: RenderStoreView,
   ): void {
+    for (let i = 0; i < MAX_PROJ; i++) {
+      const pr = this.projectiles[i];
+      if (!pr || !pr.active) continue;
+      const t = (nowMs - pr.startedAtMs) / pr.durationMs;
+      if (t >= 1) { pr.active = false; continue; }
+      const p = proj.worldToScreen(pr.srcX + (pr.dstX - pr.srcX) * t, pr.srcY + (pr.dstY - pr.srcY) * t, 0.7, this.pt);
+      drawProjectileBolt(ctx, p.x, p.y, pr.color, 5.5);
+    }
     if (store) {
       renderCastBars(ctx, proj, store, this.casts, this.pt, nowMs);
     }
@@ -251,30 +336,14 @@ export class CombatVfxLayer {
     renderDamagePops(ctx, proj, this.pops, this.pt, nowMs);
   }
 
-  private drawTileDiamond(
-    ctx: CanvasRenderingContext2D,
-    proj: IsoProjection,
-    tx: number,
-    ty: number,
-    fill: string,
-    stroke: string,
-  ): void {
+  private drawTileDiamond(ctx: CanvasRenderingContext2D, proj: IsoProjection, tx: number, ty: number, fill: string, stroke: string): void {
     const a = proj.worldToScreen(tx - 0.5, ty - 0.5, 0, this.ptA);
     const b = proj.worldToScreen(tx + 0.5, ty - 0.5, 0, this.ptB);
     const c = proj.worldToScreen(tx + 0.5, ty + 0.5, 0, this.ptC);
     const d = proj.worldToScreen(tx - 0.5, ty + 0.5, 0, this.ptD);
     ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineTo(c.x, c.y);
-    ctx.lineTo(d.x, d.y);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
     ctx.restore();
   }
 
@@ -282,27 +351,16 @@ export class CombatVfxLayer {
     const scale = proj.getTileScale();
     for (let i = 0; i < MAX_EFFECTS; i++) {
       const fx = this.effects[i];
-      if (!fx || !fx.active) {
-        continue;
-      }
+      if (!fx || !fx.active) continue;
       const age = nowMs - fx.startedAtMs;
-      if (age >= fx.durationMs) {
-        fx.active = false;
-        continue;
-      }
+      if (age >= fx.durationMs) { fx.active = false; continue; }
       const t = age / fx.durationMs;
       const p = proj.worldToScreen(fx.wx, fx.wy, 0, this.pt);
-      if (fx.kind === 1) {
-        drawSoulBoltEffect(ctx, p.x, p.y, scale, t);
-      } else if (fx.kind === 2) {
-        drawFirstAidEffect(ctx, p.x, p.y, scale, t);
-      } else if (fx.kind === 3) {
-        drawMagnumBreakEffect(ctx, p.x, p.y, scale, t);
-      } else if (fx.kind === EFFECT_MONSTER_SLASH) {
-        drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
-      } else {
-        drawJellyPopEffect(ctx, p.x, p.y, scale, t);
-      }
+      if (fx.kind === 1) drawSoulBoltEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === 2) drawFirstAidEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === 3) drawMagnumBreakEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_MONSTER_SLASH) drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
+      else drawJellyPopEffect(ctx, p.x, p.y, scale, t);
     }
   }
 }

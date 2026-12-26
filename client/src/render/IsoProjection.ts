@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/IsoProjection.ts
 import { MAP_SIZE, TOWN_SPAWN_TX, TOWN_SPAWN_TY, clampTile } from '@rpg/shared';
 
 export interface ScreenPoint {

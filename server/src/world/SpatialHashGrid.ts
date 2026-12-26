@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/world/SpatialHashGrid.ts
 import {
   AOI_BUCKET_COUNT,
   AOI_GRID_SIZE,

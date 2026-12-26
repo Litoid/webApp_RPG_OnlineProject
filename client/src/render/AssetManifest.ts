@@ -1,5 +1,7 @@
+// made by alienGraphs | client/src/render/AssetManifest.ts
 import { ENTITY_ANIM_STATE, ITEM_ID, MONSTER_ARCHETYPE } from '@rpg/shared';
 import { ProceduralRoAtlas, type SpriteSource } from './ProceduralRoAtlas.js';
+import { SparkArtAtlas, type PortraitMood } from './SparkArtAtlas.js';
 import type { BaseDir5 } from './SpriteDirections.js';
 
 export type ManifestKey =
@@ -7,6 +9,10 @@ export type ManifestKey =
   | 'monster_poring'
   | 'monster_drops'
   | 'monster_poporing'
+  | 'monster_crawler'
+  | 'monster_gunner'
+  | 'monster_hive_pod'
+  | 'monster_void_weaver'
   | 'drop_jellopy'
   | 'drop_potion'
   | 'drop_card'
@@ -20,11 +26,13 @@ type ManifestMap = Partial<Record<ManifestKey, string | null>>;
 
 export class AssetManifest {
   readonly procedural: ProceduralRoAtlas;
+  readonly sparkArt: SparkArtAtlas;
   private readonly overrides: Map<ManifestKey, HTMLImageElement>;
   private readonly overrideUrls: Map<ManifestKey, string>;
 
   constructor() {
     this.procedural = new ProceduralRoAtlas();
+    this.sparkArt = new SparkArtAtlas();
     this.overrides = new Map<ManifestKey, HTMLImageElement>();
     this.overrideUrls = new Map<ManifestKey, string>();
   }
@@ -77,6 +85,14 @@ export class AssetManifest {
         return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.DROPS, 0, ENTITY_ANIM_STATE.IDLE, 0);
       case 'monster_poporing':
         return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.POPORING, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_crawler':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.CRAWLER, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_gunner':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.GUNNER, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_hive_pod':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.HIVE_POD, 0, ENTITY_ANIM_STATE.IDLE, 0);
+      case 'monster_void_weaver':
+        return this.procedural.getMonsterFrame(MONSTER_ARCHETYPE.VOID_WEAVER, 0, ENTITY_ANIM_STATE.IDLE, 0);
       case 'drop_jellopy':
         return this.procedural.dropJellopy;
       case 'drop_potion':
@@ -119,7 +135,15 @@ export class AssetManifest {
         ? 'monster_drops'
         : archetype === MONSTER_ARCHETYPE.POPORING
           ? 'monster_poporing'
-          : 'monster_poring';
+          : archetype === MONSTER_ARCHETYPE.CRAWLER
+            ? 'monster_crawler'
+            : archetype === MONSTER_ARCHETYPE.GUNNER
+              ? 'monster_gunner'
+              : archetype === MONSTER_ARCHETYPE.HIVE_POD
+                ? 'monster_hive_pod'
+                : archetype === MONSTER_ARCHETYPE.VOID_WEAVER
+                  ? 'monster_void_weaver'
+                  : 'monster_poring';
     const ov = this.overrides.get(key);
     if (ov) {
       return ov;
@@ -149,5 +173,21 @@ export class AssetManifest {
           ? 'skill_magnum_break'
           : 'skill_soul_bolt';
     return this.overrideUrls.get(key) ?? this.procedural.getSkillDataUrl(slotId);
+  }
+
+  getPortraitUrl(mood: PortraitMood = 'normal'): string {
+    return this.sparkArt.getPortraitUrl(mood);
+  }
+
+  getSpellIconUrl(spellId: number): string {
+    return this.sparkArt.getSpellIconUrl(spellId);
+  }
+
+  getItemIconUrl(itemId: number): string {
+    return this.sparkArt.getItemIconUrl(itemId);
+  }
+
+  getEmoteCanvas(emoteId: number): HTMLCanvasElement {
+    return this.sparkArt.getEmoteCanvas(emoteId);
   }
 }

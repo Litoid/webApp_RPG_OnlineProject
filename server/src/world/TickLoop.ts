@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/world/TickLoop.ts
 import { TICK_MS } from '@rpg/shared';
 import { performance } from 'node:perf_hooks';
 

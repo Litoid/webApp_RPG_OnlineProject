@@ -1,3 +1,4 @@
+// made by alienGraphs | ghost/src/client/GhostIdleController.ts
 import {
   COLD_START_CHANNELING_DELAY_MS,
   GHOST_IDLE_TIMEOUT_MS,

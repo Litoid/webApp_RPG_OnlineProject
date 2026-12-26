@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/constants/WorldConstants.ts
 export const TICK_HZ = 10;
 export const TICK_MS = 100;
 export const MAX_ACTIVE_PLAYERS = 200;

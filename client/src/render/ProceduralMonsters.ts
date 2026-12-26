@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/ProceduralMonsters.ts
 import { ENTITY_ANIM_STATE, MONSTER_ARCHETYPE } from '@rpg/shared';
 import type { BaseDir5 } from './SpriteDirections.js';
 
@@ -12,44 +13,17 @@ interface SlimePalette {
 }
 
 const PORING_PALETTE: SlimePalette = {
-  main: '#ff96b8',
-  light: '#ffd1e0',
-  dark: '#d95c8a',
-  outline: '#5a1e38',
-  blush: '#ff6e99',
-  mouth: '#8f2950',
-  eye: '#2d1824',
+  main: '#ff96b8', light: '#ffd1e0', dark: '#d95c8a',
+  outline: '#5a1e38', blush: '#ff6e99', mouth: '#8f2950', eye: '#2d1824',
 };
-
 const DROPS_PALETTE: SlimePalette = {
-  main: '#ffa94d',
-  light: '#ffd8a8',
-  dark: '#d96b1f',
-  outline: '#5c2a0f',
-  blush: '#ff7d40',
-  mouth: '#8c3b14',
-  eye: '#2e1d14',
+  main: '#ffa94d', light: '#ffd8a8', dark: '#d96b1f',
+  outline: '#5c2a0f', blush: '#ff7d40', mouth: '#8c3b14', eye: '#2e1d14',
 };
-
 const POPORING_PALETTE: SlimePalette = {
-  main: '#5cd67d',
-  light: '#b2f7c4',
-  dark: '#2f9c4e',
-  outline: '#164a26',
-  blush: '#ff94b2',
-  mouth: '#1e6b35',
-  eye: '#152e1e',
+  main: '#5cd67d', light: '#b2f7c4', dark: '#2f9c4e',
+  outline: '#164a26', blush: '#ff94b2', mouth: '#1e6b35', eye: '#152e1e',
 };
-
-function getPalette(archetype: number): SlimePalette {
-  if (archetype === MONSTER_ARCHETYPE.DROPS) {
-    return DROPS_PALETTE;
-  }
-  if (archetype === MONSTER_ARCHETYPE.POPORING) {
-    return POPORING_PALETTE;
-  }
-  return PORING_PALETTE;
-}
 
 function createCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -58,16 +32,106 @@ function createCanvas(w: number, h: number): HTMLCanvasElement {
   return c;
 }
 
-function px(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  color: string,
-): void {
+function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+// ===== ALIEN ENEMIES (PHASE 3) =====
+function paintCrawler(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
+  const f = frameIdx & 1;
+  const hit = animState === ENTITY_ANIM_STATE.HIT;
+  if (animState === ENTITY_ANIM_STATE.DEAD) {
+    px(ctx, 6, 22, 20, 6, '#261a36');
+    px(ctx, 9, 24, 14, 3, '#523470');
+    return;
+  }
+  const legOff = f === 0 ? 0 : 2;
+  // 6 skittering legs
+  px(ctx, 3, 18 + legOff, 6, 2, '#1c1428');
+  px(ctx, 2, 22 - legOff, 7, 2, '#1c1428');
+  px(ctx, 5, 25 + legOff, 5, 2, '#1c1428');
+  px(ctx, 23, 18 - legOff, 6, 2, '#1c1428');
+  px(ctx, 23, 22 + legOff, 7, 2, '#1c1428');
+  px(ctx, 22, 25 - legOff, 5, 2, '#1c1428');
+  // Armored violet-black shell
+  px(ctx, 8, 12, 16, 14, '#140f21');
+  px(ctx, 9, 13, 14, 11, hit ? '#ff8aa8' : '#2d1e45');
+  px(ctx, 11, 14, 10, 4, '#5a3b82');
+  // Glowing pink eyes
+  px(ctx, 11, 21, 3, 2, '#ff48b0');
+  px(ctx, 18, 21, 3, 2, '#ff48b0');
+}
+
+function paintGunner(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
+  const f = frameIdx & 1;
+  const hit = animState === ENTITY_ANIM_STATE.HIT;
+  if (animState === ENTITY_ANIM_STATE.DEAD) {
+    px(ctx, 5, 24, 22, 5, '#1d1830');
+    px(ctx, 10, 22, 8, 3, '#4ef0ff');
+    return;
+  }
+  const bob = f === 1 ? -1 : 0;
+  // Legs
+  px(ctx, 12, 22 + bob, 3, 8, '#1a162b');
+  px(ctx, 17, 22 - bob, 3, 8, '#1a162b');
+  // Slim dark-violet humanoid torso
+  px(ctx, 11, 12 + bob, 10, 11, hit ? '#ffb8c8' : '#2f244f');
+  px(ctx, 12, 4 + bob, 8, 8, '#231a3d');
+  // Cyan visor
+  px(ctx, 12, 7 + bob, 7, 2, '#4ff0ff');
+  // Energy rifle
+  px(ctx, 5, 16 + bob, 11, 3, '#4b556e');
+  px(ctx, 3, 16 + bob, 3, 2, '#ff4d6d');
+}
+
+function paintHivePod(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
+  const f = frameIdx & 1;
+  if (animState === ENTITY_ANIM_STATE.DEAD) {
+    px(ctx, 6, 23, 20, 5, '#3b1538');
+    px(ctx, 10, 22, 12, 2, '#e05cd0');
+    return;
+  }
+  const pulse = f === 1 ? 1 : 0;
+  px(ctx, 9 - pulse, 10 - pulse, 14 + pulse * 2, 18 + pulse, '#24112e');
+  px(ctx, 10 - pulse, 11 - pulse, 12 + pulse * 2, 15 + pulse, '#59235c');
+  // Glowing magenta core
+  px(ctx, 12, 14, 8, 8, '#e05cd0');
+  px(ctx, 14, 16, 4, 4, '#ffd2f8');
+  px(ctx, 11, 26, 10, 3, '#2d1838');
+}
+
+function paintVoidWeaver(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
+  const f = frameIdx & 1;
+  const hit = animState === ENTITY_ANIM_STATE.HIT;
+  if (animState === ENTITY_ANIM_STATE.DEAD) {
+    px(ctx, 4, 24, 24, 6, '#281145');
+    px(ctx, 10, 22, 12, 3, '#b86bff');
+    return;
+  }
+  const floatY = f === 1 ? -2 : 0;
+  // Swaying tendrils
+  px(ctx, 8, 22 + floatY, 3, 8, '#36195c');
+  px(ctx, 14, 23 + floatY, 4, 8, '#481f7a');
+  px(ctx, 21, 22 + floatY, 3, 8, '#36195c');
+  // Outer ringed crown
+  ctx.strokeStyle = '#a855ff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(16, 12 + floatY, 13, 5, -0.15, 0, Math.PI * 2);
+  ctx.stroke();
+  // Floating core body
+  px(ctx, 9, 6 + floatY, 14, 16, '#140826');
+  px(ctx, 10, 7 + floatY, 12, 14, hit ? '#ffc2e6' : '#321459');
+  px(ctx, 12, 10 + floatY, 8, 8, '#c048ff');
+  px(ctx, 14, 12 + floatY, 4, 4, '#7cf8ff');
+}
+
+// ===== SLIME MONSTERS (PHASE 2 COMPATIBLE) =====
+function getPalette(archetype: number): SlimePalette {
+  if (archetype === MONSTER_ARCHETYPE.DROPS) return DROPS_PALETTE;
+  if (archetype === MONSTER_ARCHETYPE.POPORING) return POPORING_PALETTE;
+  return PORING_PALETTE;
 }
 
 function drawDeadJelly(ctx: CanvasRenderingContext2D, pal: SlimePalette): void {
@@ -75,11 +139,6 @@ function drawDeadJelly(ctx: CanvasRenderingContext2D, pal: SlimePalette): void {
   px(ctx, 5, 25, 22, 3, pal.main);
   px(ctx, 7, 25, 6, 1, pal.light);
   px(ctx, 11, 27, 10, 1, pal.dark);
-  px(ctx, 3, 21, 3, 2, pal.main);
-  px(ctx, 25, 20, 3, 2, pal.main);
-  px(ctx, 9, 18, 2, 2, pal.light);
-  px(ctx, 20, 16, 2, 2, pal.light);
-  px(ctx, 14, 15, 3, 2, pal.dark);
 }
 
 export function paintSlimeDirFrame(
@@ -94,8 +153,25 @@ export function paintSlimeDirFrame(
     return c;
   }
   ctx.imageSmoothingEnabled = false;
-  const pal = getPalette(archetype);
 
+  if (archetype === MONSTER_ARCHETYPE.CRAWLER) {
+    paintCrawler(ctx, animState, frameIdx);
+    return c;
+  }
+  if (archetype === MONSTER_ARCHETYPE.GUNNER) {
+    paintGunner(ctx, animState, frameIdx);
+    return c;
+  }
+  if (archetype === MONSTER_ARCHETYPE.HIVE_POD) {
+    paintHivePod(ctx, animState, frameIdx);
+    return c;
+  }
+  if (archetype === MONSTER_ARCHETYPE.VOID_WEAVER) {
+    paintVoidWeaver(ctx, animState, frameIdx);
+    return c;
+  }
+
+  const pal = getPalette(archetype);
   if (animState === ENTITY_ANIM_STATE.DEAD) {
     drawDeadJelly(ctx, pal);
     return c;
@@ -116,63 +192,22 @@ export function paintSlimeDirFrame(
 
   px(ctx, 13 + ox, topY - 2, 6, 3, pal.outline);
   px(ctx, 14 + ox, topY - 1, 4, 2, pal.light);
-  px(ctx, 15 + ox, topY - 1, 2, 1, '#ffffff');
-
-  px(ctx, lx + 3 + ox, topY + 1, w - 6, 3, pal.outline);
-  px(ctx, lx + 1 + ox, topY + 4, w - 2, 4, pal.outline);
-  px(ctx, lx + ox, topY + 8, w, Math.max(6, botY - (topY + 10)), pal.outline);
-  px(ctx, lx + 2 + ox, botY - 2, w - 4, 3, pal.outline);
-  px(ctx, lx + 5 + ox, botY + 1, w - 10, 1, pal.outline);
-
-  px(ctx, lx + 4 + ox, topY + 2, w - 8, 3, pal.main);
-  px(ctx, lx + 2 + ox, topY + 5, w - 4, 4, pal.main);
-  px(ctx, lx + 1 + ox, topY + 9, w - 2, Math.max(5, botY - (topY + 11)), pal.main);
-  px(ctx, lx + 3 + ox, botY - 2, w - 6, 2, pal.dark);
-  px(ctx, lx + 6 + ox, botY - 1, w - 12, 2, pal.dark);
-
+  px(ctx, lx + 1 + ox, topY + 4, w - 2, botY - topY - 5, pal.outline);
+  px(ctx, lx + 2 + ox, topY + 5, w - 4, botY - topY - 7, pal.main);
   px(ctx, lx + 4 + ox, topY + 5, 6, 2, pal.light);
-  px(ctx, lx + 3 + ox, topY + 7, 3, 2, pal.light);
   px(ctx, lx + 5 + ox, topY + 5, 3, 2, '#ffffff');
-  px(ctx, lx + 4 + ox, topY + 8, 1, 1, '#ffffff');
+  px(ctx, lx + 3 + ox, botY - 2, w - 6, 2, pal.dark);
 
-  const isBack = baseDir5 === 4;
-  const isBackDiag = baseDir5 === 3;
-  if (!isBack && !isBackDiag) {
+  if (baseDir5 <= 2) {
     const faceShift = baseDir5 === 0 ? 0 : baseDir5 === 1 ? -2 : -4;
     const eyeY = Math.round((topY + botY) * 0.5) - 1;
-    const leftEyeX = 11 + faceShift + ox;
-    const rightEyeX = (baseDir5 === 2 ? 15 : 19) + faceShift + ox;
-
-    if (hit) {
-      px(ctx, leftEyeX, eyeY, 2, 1, pal.eye);
-      px(ctx, leftEyeX + 1, eyeY + 1, 1, 1, pal.eye);
-      px(ctx, rightEyeX, eyeY, 2, 1, pal.eye);
-      px(ctx, rightEyeX, eyeY + 1, 1, 1, pal.eye);
-      px(ctx, leftEyeX + 3, eyeY + 3, 3, 2, pal.mouth);
-    } else if (attacking) {
-      px(ctx, leftEyeX, eyeY, 2, 2, pal.eye);
-      px(ctx, rightEyeX, eyeY, 2, 2, pal.eye);
-      px(ctx, leftEyeX, eyeY, 1, 1, '#ffffff');
-      px(ctx, rightEyeX, eyeY, 1, 1, '#ffffff');
-      px(ctx, leftEyeX + 2, eyeY + 3, 4, 2, pal.mouth);
-      px(ctx, leftEyeX + 3, eyeY + 3, 2, 1, '#ffffff');
-    } else {
-      px(ctx, leftEyeX, eyeY, 2, 3, pal.eye);
-      px(ctx, rightEyeX, eyeY, 2, 3, pal.eye);
-      px(ctx, leftEyeX, eyeY, 1, 1, '#ffffff');
-      px(ctx, rightEyeX, eyeY, 1, 1, '#ffffff');
-      px(ctx, leftEyeX - 1, eyeY + 3, 2, 1, pal.blush);
-      px(ctx, rightEyeX + 1, eyeY + 3, 2, 1, pal.blush);
-      px(ctx, Math.round((leftEyeX + rightEyeX) * 0.5) + 1, eyeY + 3, 2, 1, pal.mouth);
-    }
-  } else if (isBackDiag) {
-    px(ctx, lx + 4, Math.round((topY + botY) * 0.5), 2, 2, pal.eye);
+    px(ctx, 11 + faceShift + ox, eyeY, 2, 3, pal.eye);
+    px(ctx, (baseDir5 === 2 ? 15 : 19) + faceShift + ox, eyeY, 2, 3, pal.eye);
+    px(ctx, 10 + faceShift + ox, eyeY + 3, 2, 1, pal.blush);
   }
-
   if (hit) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.fillRect(0, 0, 32, 32);
   }
-
   return c;
 }

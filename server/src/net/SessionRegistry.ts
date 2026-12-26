@@ -1,15 +1,18 @@
+// made by alienGraphs | server/src/net/SessionRegistry.ts
 import { MAX_ACTIVE_PLAYERS } from '@rpg/shared';
 import type { WsConnection } from './Rfc6455Server.js';
 
 export class SessionRegistry {
   private readonly uidToSlot: Map<string, number>;
   private readonly slotToUid: (string | null)[];
+  private readonly slotToDisplayName: string[];
   private readonly slotToSocket: (WsConnection | null)[];
   private readonly socketIdToSlot: Map<number, number>;
 
   constructor(capacity: number = MAX_ACTIVE_PLAYERS) {
     this.uidToSlot = new Map<string, number>();
     this.slotToUid = new Array<string | null>(capacity).fill(null);
+    this.slotToDisplayName = new Array<string>(capacity).fill('Explorer');
     this.slotToSocket = new Array<WsConnection | null>(capacity).fill(null);
     this.socketIdToSlot = new Map<number, number>();
   }
@@ -23,6 +26,17 @@ export class SessionRegistry {
     return this.slotToUid[slotIndex] ?? null;
   }
 
+  getDisplayNameBySlot(slotIndex: number): string {
+    return this.slotToDisplayName[slotIndex] ?? 'Explorer';
+  }
+
+  setDisplayNameBySlot(slotIndex: number, name: string): void {
+    if (slotIndex >= 0 && slotIndex < this.slotToDisplayName.length) {
+      const cleaned = name.trim().slice(0, 20);
+      this.slotToDisplayName[slotIndex] = cleaned.length > 0 ? cleaned : 'Explorer';
+    }
+  }
+
   getSocketBySlot(slotIndex: number): WsConnection | null {
     return this.slotToSocket[slotIndex] ?? null;
   }
@@ -32,11 +46,17 @@ export class SessionRegistry {
     return slot === undefined ? -1 : slot;
   }
 
-  bind(slotIndex: number, uid: string, socket: WsConnection): void {
+  bind(slotIndex: number, uid: string, socket: WsConnection, displayName?: string): void {
     this.uidToSlot.set(uid, slotIndex);
     this.slotToUid[slotIndex] = uid;
     this.slotToSocket[slotIndex] = socket;
     this.socketIdToSlot.set(socket.id, slotIndex);
+    if (displayName !== undefined) {
+      this.setDisplayNameBySlot(slotIndex, displayName);
+    } else {
+      const short = uid.slice(0, 12);
+      this.setDisplayNameBySlot(slotIndex, short);
+    }
   }
 
   swapSocket(slotIndex: number, nextSocket: WsConnection): WsConnection | null {
@@ -60,6 +80,7 @@ export class SessionRegistry {
     }
     this.slotToUid[slotIndex] = null;
     this.slotToSocket[slotIndex] = null;
+    this.slotToDisplayName[slotIndex] = 'Explorer';
     return { uid, socket };
   }
 

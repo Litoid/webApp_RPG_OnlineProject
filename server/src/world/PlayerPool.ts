@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/world/PlayerPool.ts
 import {
   BASE_PLAYER_MAX_HP,
   BASE_PLAYER_MAX_SP,
@@ -5,6 +6,7 @@ import {
   ENTITY_FLAG_BITS,
   ENTITY_KIND,
   FIELD_SP_REGEN_PER_SEC,
+  MAP_ID,
   MAX_ACTIVE_PLAYERS,
   MAX_INVENTORY_SLOTS,
   MOVE_TICKS_PER_TILE,
@@ -16,7 +18,7 @@ import {
   WAKE_GRACE_TICKS,
   clampTile,
   computeFacingDirection,
-  isInSafeZone,
+  isSafeTileOnMap,
   isTickReached,
   type EntityRecord,
   type InventoryEntry,
@@ -28,12 +30,14 @@ import {
   collectInventoryEntriesFromBuffer,
   copyInventoryPackedFromBuffer,
 } from './PlayerInventory.js';
+import { PlayerProgression } from './PlayerProgression.js';
 
 export const PLAYER_ENTITY_ID_BASE = 1;
 export const SKILL_SLOT_COUNT = 3;
 
 export class PlayerPool {
   readonly capacity: number;
+  readonly prog: PlayerProgression;
   readonly active: Uint8Array;
   readonly state: Uint8Array;
   readonly entityId: Uint16Array;
@@ -71,6 +75,7 @@ export class PlayerPool {
 
   constructor(capacity: number = MAX_ACTIVE_PLAYERS) {
     this.capacity = capacity;
+    this.prog = new PlayerProgression(this, capacity);
     this.active = new Uint8Array(capacity);
     this.state = new Uint8Array(capacity);
     this.entityId = new Uint16Array(capacity);
@@ -123,36 +128,21 @@ export class PlayerPool {
         this.state[i] = SESSION_STATE.ACTIVE;
         this.tx[i] = TOWN_SPAWN_TX;
         this.ty[i] = TOWN_SPAWN_TY;
-        this.targetTx[i] = TOWN_SPAWN_TX;
-        this.targetTy[i] = TOWN_SPAWN_TY;
-        this.moveCooldown[i] = 0;
-        this.facing[i] = 4;
-        this.animState[i] = ENTITY_ANIM_STATE.IDLE;
-        this.hp[i] = BASE_PLAYER_MAX_HP;
-        this.maxHp[i] = BASE_PLAYER_MAX_HP;
-        this.sp[i] = BASE_PLAYER_MAX_SP;
-        this.maxSp[i] = BASE_PLAYER_MAX_SP;
-        this.level[i] = 1;
-        this.exp[i] = 0;
-        this.lastCombatTick[i] = 0;
-        this.wakeGraceUntilTick[i] = 0;
-        this.dead[i] = 0;
-        this.deathTick[i] = 0;
-        this.castSkillSlot[i] = 0;
-        this.castSkillId[i] = 0;
-        this.castTargetEntityId[i] = 0;
-        this.castTargetTx[i] = 0;
-        this.castTargetTy[i] = 0;
-        this.castCompleteTick[i] = 0;
-        this.animUntilTick[i] = 0;
+        this.targetTx[i] = TOWN_SPAWN_TX; this.targetTy[i] = TOWN_SPAWN_TY;
+        this.moveCooldown[i] = 0; this.facing[i] = 4; this.animState[i] = ENTITY_ANIM_STATE.IDLE;
+        this.hp[i] = BASE_PLAYER_MAX_HP; this.maxHp[i] = BASE_PLAYER_MAX_HP;
+        this.sp[i] = BASE_PLAYER_MAX_SP; this.maxSp[i] = BASE_PLAYER_MAX_SP;
+        this.level[i] = 1; this.exp[i] = 0;
+        this.lastCombatTick[i] = 0; this.wakeGraceUntilTick[i] = 0;
+        this.dead[i] = 0; this.deathTick[i] = 0;
+        this.castSkillSlot[i] = 0; this.castSkillId[i] = 0;
+        this.castTargetEntityId[i] = 0; this.castTargetTx[i] = 0; this.castTargetTy[i] = 0;
+        this.castCompleteTick[i] = 0; this.animUntilTick[i] = 0;
+        this.prog.resetSlot(i);
         const skillBase = i * SKILL_SLOT_COUNT;
-        this.skillReadyTick[skillBase] = 0;
-        this.skillReadyTick[skillBase + 1] = 0;
-        this.skillReadyTick[skillBase + 2] = 0;
+        this.skillReadyTick[skillBase] = 0; this.skillReadyTick[skillBase + 1] = 0; this.skillReadyTick[skillBase + 2] = 0;
         const invBase = i * MAX_INVENTORY_SLOTS;
-        for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) {
-          this.invSlots[invBase + s] = 0;
-        }
+        for (let s = 0; s < MAX_INVENTORY_SLOTS; s++) this.invSlots[invBase + s] = 0;
         this.handoverNonce[i] = this.nextNonce();
         this.aoiPrevBucket[i] = -1;
         this.dirtyMask[i] = 1;
@@ -263,7 +253,7 @@ export class PlayerPool {
       ) {
         continue;
       }
-      const inSafe = isInSafeZone(this.tx[i] ?? 0, this.ty[i] ?? 0);
+      const inSafe = isSafeTileOnMap(this.prog.mapId[i] ?? MAP_ID.NEBULA_OUTPOST, this.tx[i] ?? 0, this.ty[i] ?? 0);
       let changed = false;
       if (inSafe) {
         const curHp = this.hp[i] ?? 0;
@@ -324,7 +314,8 @@ export class PlayerPool {
         if (cd > 0) {
           this.moveCooldown[i] = cd - 1;
         } else {
-          const wasSafe = isInSafeZone(cx, cy);
+          const mapId = this.prog.mapId[i] ?? MAP_ID.NEBULA_OUTPOST;
+          const wasSafe = isSafeTileOnMap(mapId, cx, cy);
           const dx = gx > cx ? 1 : gx < cx ? -1 : 0;
           const dy = gy > cy ? 1 : gy < cy ? -1 : 0;
           const nx = cx + dx;
@@ -336,7 +327,7 @@ export class PlayerPool {
           this.moveCooldown[i] = MOVE_TICKS_PER_TILE - 1;
           this.dirtyMask[i] = 1;
           markPersistenceDirty(i);
-          if (!wasSafe && isInSafeZone(nx, ny) && onEnteredSafeZone !== undefined) {
+          if (!wasSafe && isSafeTileOnMap(mapId, nx, ny) && onEnteredSafeZone !== undefined) {
             onEnteredSafeZone(i);
           }
         }
@@ -353,8 +344,12 @@ export class PlayerPool {
     }
   }
 
-  addInventoryItem(slotIndex: number, itemId: number, qty: number): number {
-    return addInventoryItemToBuffer(this.invSlots, slotIndex, itemId, qty);
+  addInventoryItem(slotIndex: number, itemId: number, qty: number, rarity: number = 0): number {
+    const invSlot = addInventoryItemToBuffer(this.invSlots, slotIndex, itemId, qty);
+    if (invSlot >= 0 && rarity > 0) {
+      this.prog.invRarities[slotIndex * MAX_INVENTORY_SLOTS + invSlot] = rarity;
+    }
+    return invSlot;
   }
 
   collectInventoryEntries(slotIndex: number): InventoryEntry[] {
@@ -373,7 +368,7 @@ export class PlayerPool {
     const px = this.tx[slotIndex] ?? 0;
     const py = this.ty[slotIndex] ?? 0;
     let flags = (this.facing[slotIndex] ?? 0) & ENTITY_FLAG_BITS.DIR_MASK;
-    if (isInSafeZone(px, py)) {
+    if (isSafeTileOnMap(this.prog.mapId[slotIndex] ?? MAP_ID.NEBULA_OUTPOST, px, py)) {
       flags |= ENTITY_FLAG_BITS.SAFE_ZONE;
     }
     const graceUntil = this.wakeGraceUntilTick[slotIndex] ?? 0;

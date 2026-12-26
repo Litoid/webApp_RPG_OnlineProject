@@ -1,3 +1,4 @@
+// made by alienGraphs | server/src/config/ServerConfig.ts
 import { MAX_ACTIVE_PLAYERS } from '@rpg/shared';
 import path from 'node:path';
 

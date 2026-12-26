@@ -1,6 +1,8 @@
+// made by alienGraphs | Static hot-loop, header, modularity, and security audit
 import fs from 'node:fs';
 import path from 'node:path';
 
+// ===== CONFIGURATION =====
 const ROOT = process.cwd();
 const errors = [];
 
@@ -13,13 +15,13 @@ const LINE_CHECK_DIRS = [
   'infra',
   'tests',
 ];
-const COMMENT_CHECK_ROOTS = ['shared', 'ghost', 'server', 'client', 'tests'];
-const COMMENT_EXTS = new Set(['.ts', '.js', '.mjs', '.css', '.html']);
+const HEADER_CHECK_ROOTS = ['shared/src', 'ghost/src', 'server/src', 'client/src', 'tests'];
 const ENUM_CHECK_DIRS = ['shared/src', 'ghost/src', 'server/src', 'client/src'];
 const HOTLOOP_CHECK_DIRS = ['server/src/world', 'shared/src/math'];
 const HOTLOOP_CHECK_FILES = [
   'shared/src/protocol/Codecs.ts',
   'shared/src/protocol/S2CCodecs.ts',
+  'shared/src/protocol/Phase3Codecs.ts',
 ];
 const HOTLOOP_BANNED = [
   'JSON.parse',
@@ -39,13 +41,10 @@ const CLIENT_BANNED = [
   'writeBatch',
 ];
 
-const SLASH_SLASH = '/' + '/';
-const SLASH_STAR = '/' + '*';
-const STAR_SLASH = '*' + '/';
-const HTML_COMMENT = '<' + '!--';
 const FOR_IN_RE = new RegExp('\\bfor\\s*\\([^)]*\\bin\\b');
 const ENUM_RE = new RegExp('(^|\\s)enum\\s+[A-Za-z0-9_]+', 'm');
 
+// ===== FILE WALKER =====
 function walkFiles(relDir) {
   const full = path.join(ROOT, relDir);
   if (!fs.existsSync(full)) {
@@ -67,54 +66,40 @@ function walkFiles(relDir) {
   return out;
 }
 
-function hasDisallowedSlashSlash(line) {
-  const idx = line.indexOf(SLASH_SLASH);
-  if (idx === -1) {
-    return false;
-  }
-  if (idx > 0 && line[idx - 1] === ':') {
-    return false;
-  }
-  const before = line.slice(0, idx);
-  if (before.includes('replace(') || before.includes('RegExp(')) {
-    return false;
-  }
-  return true;
-}
-
+// ===== LINE LIMIT & CRLF CHECK =====
 for (const dir of LINE_CHECK_DIRS) {
   for (const rel of walkFiles(dir)) {
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    const lines = content.split(/\r?\n/);
+    if (content.includes('\r\n')) {
+      errors.push(`CRLF_FOUND: ${rel} contains Windows CRLF line endings`);
+    }
+    const lines = content.split('\n');
     if (lines.length > LINE_LIMIT) {
       errors.push(`LINE_LIMIT: ${rel} has ${lines.length} lines (max ${LINE_LIMIT})`);
     }
   }
 }
 
-for (const root of COMMENT_CHECK_ROOTS) {
+// ===== ALIENGRAPHS HEADER CHECK =====
+for (const root of HEADER_CHECK_ROOTS) {
   for (const rel of walkFiles(root)) {
     const ext = path.extname(rel);
-    if (!COMMENT_EXTS.has(ext)) {
+    if (ext !== '.ts' && ext !== '.js' && ext !== '.mjs' && ext !== '.css') {
       continue;
     }
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    if (content.includes(SLASH_STAR) || content.includes(STAR_SLASH)) {
-      errors.push(`COMMENT_BLOCK: ${rel} contains block comment marker`);
-    }
-    if (content.includes(HTML_COMMENT)) {
-      errors.push(`COMMENT_HTML: ${rel} contains HTML comment marker`);
-    }
-    const lines = content.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      if (hasDisallowedSlashSlash(lines[i])) {
-        errors.push(`COMMENT_LINE: ${rel}:${i + 1} contains line comment marker`);
-        break;
+    const firstLine = (content.split('\n')[0] ?? '').trim();
+    if (ext === '.css') {
+      if (!firstLine.startsWith('/* made by alienGraphs')) {
+        errors.push(`HEADER_MISSING: ${rel} must start with "/* made by alienGraphs | ... */"`);
       }
+    } else if (!firstLine.startsWith('// made by alienGraphs')) {
+      errors.push(`HEADER_MISSING: ${rel} must start with "// made by alienGraphs | ..."`);
     }
   }
 }
 
+// ===== ENUM & DATAVIEW CHECKS =====
 for (const dir of ENUM_CHECK_DIRS) {
   for (const rel of walkFiles(dir)) {
     if (!rel.endsWith('.ts')) {
@@ -139,6 +124,7 @@ for (const root of ['shared/src', 'ghost/src', 'server/src', 'client/src']) {
   }
 }
 
+// ===== HOT-LOOP & CLIENT FIRESTORE CHECKS =====
 const hotloopFiles = [...HOTLOOP_CHECK_FILES];
 for (const dir of HOTLOOP_CHECK_DIRS) {
   hotloopFiles.push(...walkFiles(dir).filter((f) => f.endsWith('.ts')));
@@ -171,6 +157,7 @@ for (const rel of walkFiles('client/src')) {
   }
 }
 
+// ===== INFRA INVARIANTS =====
 const yamlPath = path.join(ROOT, 'infra/cloudrun.service.yaml');
 const yamlText = fs.readFileSync(yamlPath, 'utf8');
 const requiredYaml = [

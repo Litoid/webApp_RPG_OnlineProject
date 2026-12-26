@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/render/ProceduralRoAtlas.ts
 import {
   ENTITY_ANIM_STATE,
   ITEM_ID,
@@ -32,18 +33,22 @@ const MONSTER_STATES: readonly number[] = [
   ENTITY_ANIM_STATE.DEAD,
 ];
 
+const ALL_ARCHETYPES: readonly number[] = [
+  MONSTER_ARCHETYPE.PORING,
+  MONSTER_ARCHETYPE.DROPS,
+  MONSTER_ARCHETYPE.POPORING,
+  MONSTER_ARCHETYPE.CRAWLER,
+  MONSTER_ARCHETYPE.GUNNER,
+  MONSTER_ARCHETYPE.HIVE_POD,
+  MONSTER_ARCHETYPE.VOID_WEAVER,
+];
+
 function stateFrameCount(animState: number): number {
-  if (animState === ENTITY_ANIM_STATE.WALK) {
-    return 4;
-  }
-  return 1;
+  return animState === ENTITY_ANIM_STATE.WALK ? 4 : 1;
 }
 
 function monsterFrameCount(animState: number): number {
-  if (animState === ENTITY_ANIM_STATE.IDLE || animState === ENTITY_ANIM_STATE.WALK) {
-    return 2;
-  }
-  return 1;
+  return animState === ENTITY_ANIM_STATE.IDLE || animState === ENTITY_ANIM_STATE.WALK ? 2 : 1;
 }
 
 export class ProceduralRoAtlas {
@@ -71,13 +76,8 @@ export class ProceduralRoAtlas {
       }
     }
 
-    const archetypes = [
-      MONSTER_ARCHETYPE.PORING,
-      MONSTER_ARCHETYPE.DROPS,
-      MONSTER_ARCHETYPE.POPORING,
-    ];
-    for (let ai = 0; ai < archetypes.length; ai++) {
-      const arch = archetypes[ai]!;
+    for (let ai = 0; ai < ALL_ARCHETYPES.length; ai++) {
+      const arch = ALL_ARCHETYPES[ai]!;
       for (let di = 0; di < BASE_DIRS.length; di++) {
         const dir5 = BASE_DIRS[di]!;
         for (let si = 0; si < MONSTER_STATES.length; si++) {
@@ -125,7 +125,7 @@ export class ProceduralRoAtlas {
     frameIdx = 0,
   ): HTMLCanvasElement {
     const arch =
-      archetype === MONSTER_ARCHETYPE.DROPS || archetype === MONSTER_ARCHETYPE.POPORING
+      archetype >= MONSTER_ARCHETYPE.PORING && archetype <= MONSTER_ARCHETYPE.VOID_WEAVER
         ? archetype
         : MONSTER_ARCHETYPE.PORING;
     const normalizedState =
@@ -144,22 +144,14 @@ export class ProceduralRoAtlas {
   }
 
   getDropSprite(itemId: number): HTMLCanvasElement {
-    if (itemId === ITEM_ID.RED_POTION) {
-      return this.dropPotion;
-    }
-    if (itemId === ITEM_ID.GOLDEN_PORING_CARD) {
-      return this.dropCard;
-    }
+    if (itemId === ITEM_ID.RED_POTION) return this.dropPotion;
+    if (itemId === ITEM_ID.GOLDEN_PORING_CARD) return this.dropCard;
     return this.dropJellopy;
   }
 
   getSkillSprite(slotId: number): HTMLCanvasElement {
-    if (slotId === 1) {
-      return this.skillFirstAid;
-    }
-    if (slotId === 2) {
-      return this.skillMagnumBreak;
-    }
+    if (slotId === 1) return this.skillFirstAid;
+    if (slotId === 2) return this.skillMagnumBreak;
     return this.skillSoulBolt;
   }
 

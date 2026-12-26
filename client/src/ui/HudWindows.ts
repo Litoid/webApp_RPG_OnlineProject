@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/ui/HudWindows.ts
 import { ITEM_ID, MAP_SIZE, SKILL_SLOTS, type SkillSlotId } from '@rpg/shared';
 import type { AssetManifest } from '../render/AssetManifest.js';
 import { createBagIcon, createLogIcon, createMoonIcon } from './HudIcons.js';

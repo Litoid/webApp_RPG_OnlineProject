@@ -1,3 +1,4 @@
+// made by alienGraphs | shared/src/protocol/BinaryView.ts
 export class BinaryView {
   private readonly view: DataView;
   private readonly bytes: Uint8Array;

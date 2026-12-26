@@ -1,3 +1,6 @@
+// made by alienGraphs | shared/src/index.ts
+
+// ===== SESSION & WORLD CONSTANTS =====
 export {
   SESSION_STATE,
   WS_CLOSE_CODE,
@@ -58,19 +61,84 @@ export {
 export {
   AUTH_FLAG_BITS,
   COMBAT_EVENT_FLAG_BITS,
+  EMOTE_ID,
   ENTITY_ANIM_STATE,
   ENTITY_FLAG_BITS,
   ENTITY_KIND,
   ITEM_ID,
   MONSTER_ARCHETYPE,
   RARE_ITEM_THRESHOLD,
+  TELEGRAPH_COLOR,
+  TELEGRAPH_SHAPE,
   isRareItem,
+  type EmoteId,
   type EntityAnimState,
   type EntityKind,
   type ItemId,
   type MonsterArchetype,
+  type TelegraphColor,
+  type TelegraphShape,
 } from './constants/EntityTable.js';
 
+// ===== PHASE 3 TABLES & STATS =====
+export {
+  MAP_ID,
+  MAP_TABLE,
+  NPC_KIND,
+  VOID_WEAVER_SANCTUM_TX,
+  VOID_WEAVER_SANCTUM_TY,
+  getMapSpec,
+  isSafeTileOnMap,
+  type MapChestSpec,
+  type MapId,
+  type MapNpcSpec,
+  type MapPortalSpec,
+  type MapSpec,
+  type NpcKind,
+} from './constants/MapTable.js';
+
+export {
+  EQUIP_SLOT,
+  EQUIP_SLOT_COUNT,
+  ITEM_CATALOG,
+  ITEM_KIND,
+  ITEM_RARITY,
+  computeItemEffectiveStats,
+  getItemDef,
+  getRarityMultiplier,
+  isRangedWeaponItem,
+  packBagItem,
+  unpackBagItemRarity,
+  type EquipSlot,
+  type ItemDef,
+  type ItemEffectiveStats,
+  type ItemKind,
+  type ItemRarity,
+} from './constants/ItemCatalog.js';
+
+export {
+  DEFAULT_HOTBAR_SPELLS,
+  HOTBAR_SLOT_COUNT,
+  MAX_SPELL_LEVEL,
+  SPELLBOOK_SPELLS,
+  SPELL_ELEMENT,
+  getSpellById,
+  type SpellDef,
+  type SpellElement,
+} from './constants/SpellbookTable.js';
+
+export {
+  QUEST_STAGES,
+  computeDerivedStats,
+  expForNextLevel,
+  getQuestStageSpec,
+  tieredStat,
+  type DerivedStats,
+  type PlayerBaseStats,
+  type QuestStageSpec,
+} from './constants/StatsMath.js';
+
+// ===== MATH =====
 export {
   TILE_FLAGS,
   TILE_FLAG_SAFE_ZONE,
@@ -100,6 +168,7 @@ export {
   toUint32,
 } from './math/CooldownMath.js';
 
+// ===== PROTOCOL =====
 export {
   C2S_OP,
   PACKET_SIZE,
@@ -176,6 +245,48 @@ export {
   encodeS2CSkillResult,
   encodeS2CVitalsSync,
 } from './protocol/S2CCodecs.js';
+
+export {
+  decodeC2SAllocStats,
+  decodeC2SBasicAttack,
+  decodeC2SChatEmote,
+  decodeC2SInteract,
+  decodeC2SSpellbookOp,
+  decodeC2SUseItem,
+  decodeC2SWarpDash,
+  decodeS2CChatEmote,
+  decodeS2CChestOpen,
+  decodeS2CMapChange,
+  decodeS2CProgressionSync,
+  decodeS2CTelegraph,
+  encodeC2SAllocStats,
+  encodeC2SBasicAttack,
+  encodeC2SChatEmote,
+  encodeC2SInteract,
+  encodeC2SSpellbookOp,
+  encodeC2SUseItem,
+  encodeC2SWarpDash,
+  encodeS2CChatEmote,
+  encodeS2CChestOpen,
+  encodeS2CMapChange,
+  encodeS2CProgressionSync,
+  encodeS2CTelegraph,
+} from './protocol/Phase3Codecs.js';
+
+export type {
+  C2SAllocStatsPacket,
+  C2SBasicAttackPacket,
+  C2SChatEmotePacket,
+  C2SInteractPacket,
+  C2SSpellbookOpPacket,
+  C2SUseItemPacket,
+  C2SWarpDashPacket,
+  S2CChatEmotePacket,
+  S2CChestOpenPacket,
+  S2CMapChangePacket,
+  S2CProgressionSyncPacket,
+  S2CTelegraphPacket,
+} from './protocol/PacketStructs.js';
 
 export {
   QUEUED_ACTION_KIND,

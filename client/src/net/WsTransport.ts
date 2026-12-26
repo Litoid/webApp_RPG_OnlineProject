@@ -1,10 +1,14 @@
+// made by alienGraphs | client/src/net/WsTransport.ts
 import {
   AUTH_FLAG_BITS, RECONNECT_JITTER_MAX_MS, RECONNECT_JITTER_MIN_MS, S2C_OP, WS_CLOSE_CODE, WS_SILENT_RENEW_MS,
-  decodeS2CCombatEvent, decodeS2CGhostParkAck, decodeS2CGhostParkDeferred, decodeS2CInventorySync,
-  decodeS2CPong, decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta, decodeS2CSnapshotFull,
-  decodeS2CVitalsSync, decodeS2CWelcome, encodeC2SAuth, encodeC2SGhostPark, encodeC2SMoveTarget,
-  encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth, encodeC2SRespawn, encodeC2SUseSkill, peekOpcode,
-  type S2CRenewAckPacket,
+  decodeS2CChatEmote, decodeS2CChestOpen, decodeS2CCombatEvent, decodeS2CGhostParkAck,
+  decodeS2CGhostParkDeferred, decodeS2CInventorySync, decodeS2CMapChange, decodeS2CPong,
+  decodeS2CProgressionSync, decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta,
+  decodeS2CSnapshotFull, decodeS2CTelegraph, decodeS2CVitalsSync, decodeS2CWelcome,
+  encodeC2SAllocStats, encodeC2SAuth, encodeC2SBasicAttack, encodeC2SChatEmote, encodeC2SGhostPark,
+  encodeC2SInteract, encodeC2SMoveTarget, encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth,
+  encodeC2SRespawn, encodeC2SSpellbookOp, encodeC2SUseItem, encodeC2SUseSkill, encodeC2SWarpDash,
+  peekOpcode, type S2CRenewAckPacket,
 } from '@rpg/shared';
 import { NetTelemetryTracker, getMonoNowMs } from './NetTelemetryTracker.js';
 import {
@@ -28,7 +32,7 @@ export class WsTransport {
   private readonly timers: TimerApi;
   private readonly renewIntervalMs: number;
   private readonly pingIntervalMs: number;
-  private readonly txScratch: Uint8Array;
+  private readonly txScratch = new Uint8Array(SCRATCH_SIZE);
   private readonly telemetry = new NetTelemetryTracker();
 
   private wsActive: WebSocketLike | null = null;
@@ -55,25 +59,14 @@ export class WsTransport {
     this.timers = options.timers ?? DEFAULT_WS_TIMERS;
     this.renewIntervalMs = options.renewIntervalMs ?? WS_SILENT_RENEW_MS;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
-    this.txScratch = new Uint8Array(SCRATCH_SIZE);
   }
 
-  getActiveRenewalTimerCount(): number {
-    return this.activeRenewalTimers;
-  }
+  getActiveRenewalTimerCount(): number { return this.activeRenewalTimers; }
+  getInFlightConnectCount(): number { return this.inFlightConnectCount; }
+  isOpen(): boolean { return this.wsActive !== null && this.wsActive.readyState === WS_OPEN; }
+  getNetTelemetry(isGhostIdle: boolean): NetTelemetry { return this.telemetry.snapshot(this.isOpen(), isGhostIdle); }
 
-  getInFlightConnectCount(): number {
-    return this.inFlightConnectCount;
-  }
-
-  isOpen(): boolean {
-    return this.wsActive !== null && this.wsActive.readyState === WS_OPEN;
-  }
-
-  getNetTelemetry(isGhostIdle: boolean): NetTelemetry {
-    return this.telemetry.snapshot(this.isOpen(), isGhostIdle);
-  }
-
+  // ===== CONNECTION & SILENT RENEWAL =====
   connect(isGhostWake = false): void {
     if (this.connectingLock || this.isOpen()) return;
     this.manuallyClosed = false;
@@ -95,9 +88,7 @@ export class WsTransport {
         this.telemetry.recordTraffic(len);
       });
     };
-    socket.onmessage = (ev) => {
-      if (this.wsActive === socket) this.handleMessage(ev.data, false);
-    };
+    socket.onmessage = (ev) => { if (this.wsActive === socket) this.handleMessage(ev.data, false); };
     socket.onerror = () => this.handlers.onStatusLog?.('WebSocket transport error.');
     socket.onclose = (ev) => this.handleActiveClose(socket, ev);
   }
@@ -119,42 +110,35 @@ export class WsTransport {
         this.telemetry.recordTraffic(len);
       });
     };
-    nextSocket.onmessage = (ev) => {
-      if (this.wsNext === nextSocket) this.handleMessage(ev.data, true);
-    };
+    nextSocket.onmessage = (ev) => { if (this.wsNext === nextSocket) this.handleMessage(ev.data, true); };
     nextSocket.onerror = () => this.abortRenewal();
-    nextSocket.onclose = () => {
-      if (this.wsNext === nextSocket) this.abortRenewal();
-    };
+    nextSocket.onclose = () => { if (this.wsNext === nextSocket) this.abortRenewal(); };
   }
 
+  // ===== C2S SENDERS (PHASE 1-3) =====
   sendMove(tx: number, ty: number): void {
-    const seq = this.moveSeq;
-    this.moveSeq = (this.moveSeq + 1) & 0xffff;
+    const seq = this.moveSeq; this.moveSeq = (this.moveSeq + 1) & 0xffff;
     this.sendFrame(encodeC2SMoveTarget(this.txScratch, tx, ty, seq));
   }
-
   sendUseSkill(slotId: number, skillId: number, targetEntityId: number, tx: number, ty: number): void {
-    const seq = this.skillSeq;
-    this.skillSeq = (this.skillSeq + 1) & 0xff;
+    const seq = this.skillSeq; this.skillSeq = (this.skillSeq + 1) & 0xff;
     this.sendFrame(encodeC2SUseSkill(this.txScratch, slotId, skillId, targetEntityId, tx, ty, seq));
   }
-
-  sendPickup(dropEntityId: number): void {
-    this.sendFrame(encodeC2SPickupDrop(this.txScratch, dropEntityId));
+  sendPickup(dropEntityId: number): void { this.sendFrame(encodeC2SPickupDrop(this.txScratch, dropEntityId)); }
+  sendRespawn(): void { this.sendFrame(encodeC2SRespawn(this.txScratch)); }
+  sendGhostPark(lastSeenServerTick: number): void { this.sendFrame(encodeC2SGhostPark(this.txScratch, lastSeenServerTick)); }
+  sendPing(clientTimeLowMs: number): void { this.sendFrame(encodeC2SPing(this.txScratch, clientTimeLowMs >>> 0)); }
+  sendBasicAttack(targetEntityId: number): void { this.sendRaw(encodeC2SBasicAttack(targetEntityId)); }
+  sendUseItem(invSlot: number, action: number): void { this.sendRaw(encodeC2SUseItem(invSlot, action)); }
+  sendAllocStats(dStr: number, dAgi: number, dVit: number, dInt: number, dDex: number, dLuk: number): void {
+    this.sendRaw(encodeC2SAllocStats({ dStr, dAgi, dVit, dInt, dDex, dLuk }));
   }
-
-  sendRespawn(): void {
-    this.sendFrame(encodeC2SRespawn(this.txScratch));
+  sendSpellbookOp(subOp: number, spellId: number, hotbarSlot: number): void {
+    this.sendRaw(encodeC2SSpellbookOp(subOp, spellId, hotbarSlot));
   }
-
-  sendGhostPark(lastSeenServerTick: number): void {
-    this.sendFrame(encodeC2SGhostPark(this.txScratch, lastSeenServerTick));
-  }
-
-  sendPing(clientTimeLowMs: number): void {
-    this.sendFrame(encodeC2SPing(this.txScratch, clientTimeLowMs >>> 0));
-  }
+  sendInteract(targetEntityId: number, option: number): void { this.sendRaw(encodeC2SInteract(targetEntityId, option)); }
+  sendWarpDash(tx: number, ty: number): void { this.sendRaw(encodeC2SWarpDash(tx, ty)); }
+  sendChatEmote(emoteId: number, text: string): void { this.sendRaw(encodeC2SChatEmote(emoteId, text)); }
 
   closeLocal(): void {
     this.manuallyClosed = true;
@@ -164,22 +148,16 @@ export class WsTransport {
     this.clearPingTimer();
     this.telemetry.clearAll();
     if (this.wsNext) {
-      const next = this.wsNext;
-      this.wsNext = null;
-      this.renewing = false;
-      next.onclose = null;
-      next.onmessage = null;
-      next.close(1000, 'CLIENT_CLOSE');
+      const next = this.wsNext; this.wsNext = null; this.renewing = false;
+      next.onclose = null; next.onmessage = null; next.close(1000, 'CLIENT_CLOSE');
     }
     if (this.wsActive) {
-      const active = this.wsActive;
-      this.wsActive = null;
-      active.onclose = null;
-      active.onmessage = null;
-      active.close(1000, 'CLIENT_CLOSE');
+      const active = this.wsActive; this.wsActive = null;
+      active.onclose = null; active.onmessage = null; active.close(1000, 'CLIENT_CLOSE');
     }
   }
 
+  // ===== INTERNAL DISPATCH =====
   private handleActiveClose(socket: WebSocketLike, ev: { code?: number }): void {
     if (this.wsActive !== socket) return;
     const code = typeof ev.code === 'number' ? ev.code : 1006;
@@ -190,8 +168,7 @@ export class WsTransport {
     this.telemetry.resetPing();
 
     const shouldReconnect =
-      !this.manuallyClosed &&
-      !isTerminalCloseCode(code) &&
+      !this.manuallyClosed && !isTerminalCloseCode(code) &&
       (code === WS_CLOSE_CODE.SERVER_DRAINING || this.hasAuthenticated);
     if (this.hasAuthenticated && code !== WS_CLOSE_CODE.SERVER_DRAINING && code !== 1006) {
       this.hasAuthenticated = false;
@@ -207,6 +184,13 @@ export class WsTransport {
     }
   }
 
+  private sendRaw(frame: Uint8Array): void {
+    if (this.wsActive && this.wsActive.readyState === WS_OPEN) {
+      this.wsActive.send(frame);
+      this.telemetry.recordTraffic(frame.length);
+    }
+  }
+
   private handleMessage(raw: unknown, fromNextSocket: boolean): void {
     const bytes = toUint8Array(raw);
     if (!bytes || bytes.length === 0) return;
@@ -215,10 +199,7 @@ export class WsTransport {
     if (fromNextSocket) {
       if (op === S2C_OP.RENEW_ACK) {
         const pkt = decodeS2CRenewAck(bytes);
-        if (pkt) {
-          this.promoteNextSocket(pkt);
-          this.handlers.onRenewAck?.(pkt);
-        }
+        if (pkt) { this.promoteNextSocket(pkt); this.handlers.onRenewAck?.(pkt); }
       }
       return;
     }
@@ -226,55 +207,38 @@ export class WsTransport {
   }
 
   private dispatchS2C(op: number, bytes: Uint8Array): void {
-    if (op === S2C_OP.WELCOME) {
-      const pkt = decodeS2CWelcome(bytes);
-      if (pkt) {
-        this.handoverNonce = pkt.handoverNonce >>> 0;
-        this.hasAuthenticated = true;
-        this.scheduleRenewalTimer();
-        this.schedulePingTimer();
-        this.handlers.onWelcome?.(pkt);
+    switch (op) {
+      case S2C_OP.WELCOME: {
+        const pkt = decodeS2CWelcome(bytes);
+        if (pkt) {
+          this.handoverNonce = pkt.handoverNonce >>> 0;
+          this.hasAuthenticated = true;
+          this.scheduleRenewalTimer();
+          this.schedulePingTimer();
+          this.handlers.onWelcome?.(pkt);
+        }
+        break;
       }
-    } else if (op === S2C_OP.RENEW_ACK) {
-      const pkt = decodeS2CRenewAck(bytes);
-      if (pkt) {
-        this.handoverNonce = pkt.nextHandoverNonce >>> 0;
-        this.scheduleRenewalTimer();
-        this.handlers.onRenewAck?.(pkt);
+      case S2C_OP.RENEW_ACK: {
+        const pkt = decodeS2CRenewAck(bytes);
+        if (pkt) { this.handoverNonce = pkt.nextHandoverNonce >>> 0; this.scheduleRenewalTimer(); this.handlers.onRenewAck?.(pkt); }
+        break;
       }
-    } else if (op === S2C_OP.SNAPSHOT_FULL) {
-      const pkt = decodeS2CSnapshotFull(bytes);
-      if (pkt) this.handlers.onSnapshotFull?.(pkt);
-    } else if (op === S2C_OP.SNAPSHOT_DELTA) {
-      const pkt = decodeS2CSnapshotDelta(bytes);
-      if (pkt) this.handlers.onSnapshotDelta?.(pkt);
-    } else if (op === S2C_OP.SKILL_RESULT) {
-      const pkt = decodeS2CSkillResult(bytes);
-      if (pkt) this.handlers.onSkillResult?.(pkt);
-    } else if (op === S2C_OP.COMBAT_EVENT) {
-      const pkt = decodeS2CCombatEvent(bytes);
-      if (pkt) this.handlers.onCombatEvent?.(pkt);
-    } else if (op === S2C_OP.INVENTORY_SYNC) {
-      const pkt = decodeS2CInventorySync(bytes);
-      if (pkt) this.handlers.onInventorySync?.(pkt);
-    } else if (op === S2C_OP.VITALS_SYNC) {
-      const pkt = decodeS2CVitalsSync(bytes);
-      if (pkt) this.handlers.onVitalsSync?.(pkt);
-    } else if (op === S2C_OP.GHOST_PARK_DEFERRED) {
-      const pkt = decodeS2CGhostParkDeferred(bytes);
-      if (pkt) this.handlers.onGhostParkDeferred?.(pkt);
-    } else if (op === S2C_OP.GHOST_PARK_ACK) {
-      const pkt = decodeS2CGhostParkAck(bytes);
-      if (pkt) {
-        this.clearPingTimer();
-        this.handlers.onGhostParkAck?.(pkt);
-      }
-    } else if (op === S2C_OP.PONG) {
-      const pkt = decodeS2CPong(bytes);
-      if (pkt) {
-        this.telemetry.recordPong(pkt.clientTimeLowMs);
-        this.handlers.onPong?.(pkt);
-      }
+      case S2C_OP.SNAPSHOT_FULL: { const p = decodeS2CSnapshotFull(bytes); if (p) this.handlers.onSnapshotFull?.(p); break; }
+      case S2C_OP.SNAPSHOT_DELTA: { const p = decodeS2CSnapshotDelta(bytes); if (p) this.handlers.onSnapshotDelta?.(p); break; }
+      case S2C_OP.SKILL_RESULT: { const p = decodeS2CSkillResult(bytes); if (p) this.handlers.onSkillResult?.(p); break; }
+      case S2C_OP.COMBAT_EVENT: { const p = decodeS2CCombatEvent(bytes); if (p) this.handlers.onCombatEvent?.(p); break; }
+      case S2C_OP.INVENTORY_SYNC: { const p = decodeS2CInventorySync(bytes); if (p) this.handlers.onInventorySync?.(p); break; }
+      case S2C_OP.VITALS_SYNC: { const p = decodeS2CVitalsSync(bytes); if (p) this.handlers.onVitalsSync?.(p); break; }
+      case S2C_OP.PROGRESSION_SYNC: { const p = decodeS2CProgressionSync(bytes); if (p) this.handlers.onProgressionSync?.(p); break; }
+      case S2C_OP.MAP_CHANGE: { const p = decodeS2CMapChange(bytes); if (p) this.handlers.onMapChange?.(p); break; }
+      case S2C_OP.TELEGRAPH: { const p = decodeS2CTelegraph(bytes); if (p) this.handlers.onTelegraph?.(p); break; }
+      case S2C_OP.CHAT_EMOTE: { const p = decodeS2CChatEmote(bytes); if (p) this.handlers.onChatEmote?.(p); break; }
+      case S2C_OP.CHEST_OPEN: { const p = decodeS2CChestOpen(bytes); if (p) this.handlers.onChestOpen?.(p); break; }
+      case S2C_OP.GHOST_PARK_DEFERRED: { const p = decodeS2CGhostParkDeferred(bytes); if (p) this.handlers.onGhostParkDeferred?.(p); break; }
+      case S2C_OP.GHOST_PARK_ACK: { const p = decodeS2CGhostParkAck(bytes); if (p) { this.clearPingTimer(); this.handlers.onGhostParkAck?.(p); } break; }
+      case S2C_OP.PONG: { const p = decodeS2CPong(bytes); if (p) { this.telemetry.recordPong(p.clientTimeLowMs); this.handlers.onPong?.(p); } break; }
+      default: break;
     }
   }
 
@@ -282,19 +246,11 @@ export class WsTransport {
     const oldSocket = this.wsActive;
     const promoted = this.wsNext;
     if (!promoted) return;
-    this.wsNext = null;
-    this.renewing = false;
-    this.clearRenewalTimer();
-    if (oldSocket) {
-      oldSocket.onclose = null;
-      oldSocket.onmessage = null;
-      oldSocket.onerror = null;
-    }
+    this.wsNext = null; this.renewing = false; this.clearRenewalTimer();
+    if (oldSocket) { oldSocket.onclose = null; oldSocket.onmessage = null; oldSocket.onerror = null; }
     this.wsActive = promoted;
     this.handoverNonce = ack.nextHandoverNonce >>> 0;
-    promoted.onmessage = (ev) => {
-      if (this.wsActive === promoted) this.handleMessage(ev.data, false);
-    };
+    promoted.onmessage = (ev) => { if (this.wsActive === promoted) this.handleMessage(ev.data, false); };
     promoted.onerror = () => this.handlers.onStatusLog?.('WebSocket transport error.');
     promoted.onclose = (ev) => this.handleActiveClose(promoted, ev);
     if (oldSocket) oldSocket.close(WS_CLOSE_CODE.RENEWAL_SUPERSEDED, 'RENEWED');
@@ -302,8 +258,7 @@ export class WsTransport {
   }
 
   private abortRenewal(): void {
-    this.wsNext = null;
-    this.renewing = false;
+    this.wsNext = null; this.renewing = false;
     if (this.isOpen()) this.scheduleRenewalTimer();
   }
 
@@ -311,16 +266,13 @@ export class WsTransport {
     this.clearRenewalTimer();
     this.activeRenewalTimers = 1;
     this.renewalTimerHandle = this.timers.setTimeout(() => {
-      this.activeRenewalTimers = 0;
-      this.renewalTimerHandle = null;
-      this.triggerSilentRenewNow();
+      this.activeRenewalTimers = 0; this.renewalTimerHandle = null; this.triggerSilentRenewNow();
     }, this.renewIntervalMs);
   }
 
   private clearRenewalTimer(): void {
     if (this.renewalTimerHandle !== null) {
-      this.timers.clearTimeout(this.renewalTimerHandle);
-      this.renewalTimerHandle = null;
+      this.timers.clearTimeout(this.renewalTimerHandle); this.renewalTimerHandle = null;
     }
     this.activeRenewalTimers = 0;
   }
@@ -330,36 +282,25 @@ export class WsTransport {
     this.pingTimerHandle = this.timers.setTimeout(() => {
       this.pingTimerHandle = null;
       if (this.isOpen() && this.hasAuthenticated) {
-        this.sendPing(getMonoNowMs() >>> 0);
-        this.schedulePingTimer();
+        this.sendPing(getMonoNowMs() >>> 0); this.schedulePingTimer();
       }
     }, this.pingIntervalMs);
   }
 
   private clearPingTimer(): void {
-    if (this.pingTimerHandle !== null) {
-      this.timers.clearTimeout(this.pingTimerHandle);
-      this.pingTimerHandle = null;
-    }
+    if (this.pingTimerHandle !== null) { this.timers.clearTimeout(this.pingTimerHandle); this.pingTimerHandle = null; }
   }
 
   private scheduleReconnect(): void {
     if (this.reconnectTimerHandle !== null || this.connectingLock) return;
     const exp = Math.min(this.reconnectAttempts, MAX_BACKOFF_EXPONENT);
-    const baseSpan = RECONNECT_JITTER_MAX_MS - RECONNECT_JITTER_MIN_MS;
-    const jitter = RECONNECT_JITTER_MIN_MS + Math.floor(this.timers.random() * baseSpan);
+    const jitter = RECONNECT_JITTER_MIN_MS + Math.floor(this.timers.random() * (RECONNECT_JITTER_MAX_MS - RECONNECT_JITTER_MIN_MS));
     const delay = this.reconnectAttempts === 0 ? jitter : Math.min(30_000, jitter * (1 << exp));
     this.reconnectAttempts += 1;
-    this.reconnectTimerHandle = this.timers.setTimeout(() => {
-      this.reconnectTimerHandle = null;
-      this.connect(false);
-    }, delay);
+    this.reconnectTimerHandle = this.timers.setTimeout(() => { this.reconnectTimerHandle = null; this.connect(false); }, delay);
   }
 
   private clearReconnectTimer(): void {
-    if (this.reconnectTimerHandle !== null) {
-      this.timers.clearTimeout(this.reconnectTimerHandle);
-      this.reconnectTimerHandle = null;
-    }
+    if (this.reconnectTimerHandle !== null) { this.timers.clearTimeout(this.reconnectTimerHandle); this.reconnectTimerHandle = null; }
   }
 }

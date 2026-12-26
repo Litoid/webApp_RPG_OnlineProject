@@ -1,29 +1,35 @@
+// made by alienGraphs | server/src/world/MonsterPool.ts
 import {
   COMBAT_EVENT_FLAG_BITS,
   ENTITY_ANIM_STATE,
   ENTITY_FLAG_BITS,
   ENTITY_KIND,
+  MAP_ID,
   MAX_MONSTERS,
   MONSTER_ARCHETYPE,
-  SAFE_ZONE_MAX,
-  SAFE_ZONE_MIN,
   SESSION_STATE,
+  TELEGRAPH_COLOR,
+  TELEGRAPH_SHAPE,
   chebyshevDistance,
   clampTile,
   computeFacingDirection,
-  isInSafeZone,
+  isSafeTileOnMap,
   isTickReached,
   type EntityRecord,
 } from '@rpg/shared';
+import { seedMonsterZones } from './MonsterZoneSeed.js';
 import type { PlayerPool } from './PlayerPool.js';
 
 export const MONSTER_ENTITY_ID_BASE = 1001;
-const LEASH_RANGE_TILES = 12;
+const LEASH_RANGE_TILES = 14;
 const ATTACK_RANGE_TILES = 1;
+const GUNNER_RANGE_TILES = 6;
 const ATTACK_COOLDOWN_TICKS = 15;
 const ROAM_COOLDOWN_TICKS = 12;
 const RESPAWN_TICKS = 80;
+const BOSS_RESPAWN_TICKS = 300;
 const DEATH_ANIM_TICKS = 6;
+const TELEGRAPH_WINDUP_TICKS = 10;
 
 export type MonsterAttackEventCallback = (
   srcEntityId: number,
@@ -33,12 +39,26 @@ export type MonsterAttackEventCallback = (
   flags: number,
 ) => void;
 
+export type MonsterTelegraphCallback = (
+  mapId: number,
+  shape: number,
+  color: number,
+  srcTx: number,
+  srcTy: number,
+  dstTx: number,
+  dstTy: number,
+  radius: number,
+  durationTicks: number,
+  casterId: number,
+) => void;
+
 export class MonsterPool {
   readonly capacity: number;
   readonly active: Uint8Array;
   readonly alive: Uint8Array;
   readonly entityId: Uint16Array;
   readonly archetype: Uint8Array;
+  readonly mapId: Uint8Array;
   readonly tx: Uint8Array;
   readonly ty: Uint8Array;
   readonly homeTx: Uint8Array;
@@ -52,6 +72,12 @@ export class MonsterPool {
   readonly nextActionTick: Uint32Array;
   readonly respawnTick: Uint32Array;
   readonly deathAnimUntilTick: Uint32Array;
+  readonly teleShape: Uint8Array;
+  readonly teleTx: Uint8Array;
+  readonly teleTy: Uint8Array;
+  readonly teleRadius: Uint8Array;
+  readonly teleDmg: Uint16Array;
+  readonly teleExecTick: Uint32Array;
   private rngState: number;
 
   constructor(capacity: number = MAX_MONSTERS) {
@@ -60,6 +86,7 @@ export class MonsterPool {
     this.alive = new Uint8Array(capacity);
     this.entityId = new Uint16Array(capacity);
     this.archetype = new Uint8Array(capacity);
+    this.mapId = new Uint8Array(capacity);
     this.tx = new Uint8Array(capacity);
     this.ty = new Uint8Array(capacity);
     this.homeTx = new Uint8Array(capacity);
@@ -73,13 +100,22 @@ export class MonsterPool {
     this.nextActionTick = new Uint32Array(capacity);
     this.respawnTick = new Uint32Array(capacity);
     this.deathAnimUntilTick = new Uint32Array(capacity);
+    this.teleShape = new Uint8Array(capacity);
+    this.teleTx = new Uint8Array(capacity);
+    this.teleTy = new Uint8Array(capacity);
+    this.teleRadius = new Uint8Array(capacity);
+    this.teleDmg = new Uint16Array(capacity);
+    this.teleExecTick = new Uint32Array(capacity);
     this.rngState = 0x517cc1b7;
 
     for (let i = 0; i < capacity; i++) {
       this.entityId[i] = MONSTER_ENTITY_ID_BASE + i;
       this.aggroPlayerSlot[i] = -1;
+      this.mapId[i] = MAP_ID.NEBULA_OUTPOST;
     }
-    this.seedRingAroundTown();
+    seedMonsterZones(this.capacity, (idx, mId, kind, sx, sy, maxHp, dmg) => {
+      this.initMonster(idx, mId, kind, sx, sy, maxHp, dmg);
+    });
   }
 
   private nextRand(): number {
@@ -91,109 +127,66 @@ export class MonsterPool {
     return this.rngState;
   }
 
-  private seedRingAroundTown(): void {
-    const innerMin = SAFE_ZONE_MIN - 14;
-    const innerMax = SAFE_ZONE_MAX + 14;
-    for (let i = 0; i < this.capacity; i++) {
-      const side = i & 3;
-      const offset = (i >>> 2) % 28;
-      let sx = 64;
-      let sy = 64;
-      if (side === 0) {
-        sx = SAFE_ZONE_MIN - 3 - (offset % 10);
-        sy = clampTile(innerMin + ((i * 7) % (innerMax - innerMin)));
-      } else if (side === 1) {
-        sx = SAFE_ZONE_MAX + 3 + (offset % 10);
-        sy = clampTile(innerMin + ((i * 5) % (innerMax - innerMin)));
-      } else if (side === 2) {
-        sx = clampTile(innerMin + ((i * 11) % (innerMax - innerMin)));
-        sy = SAFE_ZONE_MIN - 3 - (offset % 10);
-      } else {
-        sx = clampTile(innerMin + ((i * 13) % (innerMax - innerMin)));
-        sy = SAFE_ZONE_MAX + 3 + (offset % 10);
-      }
-      if (isInSafeZone(sx, sy)) {
-        sx = SAFE_ZONE_MAX + 5;
-      }
-      const mod = i % 10;
-      let kind: number = MONSTER_ARCHETYPE.PORING;
-      let maxHp = 60;
-      let dmg = 10;
-      if (mod >= 7 && mod < 9) {
-        kind = MONSTER_ARCHETYPE.DROPS;
-        maxHp = 85;
-        dmg = 14;
-      } else if (mod === 9) {
-        kind = MONSTER_ARCHETYPE.POPORING;
-        maxHp = 120;
-        dmg = 18;
-      }
-
-      this.active[i] = 1;
-      this.alive[i] = 1;
-      this.archetype[i] = kind;
-      this.tx[i] = sx;
-      this.ty[i] = sy;
-      this.homeTx[i] = sx;
-      this.homeTy[i] = sy;
-      this.facing[i] = i & 7;
-      this.animState[i] = ENTITY_ANIM_STATE.IDLE;
-      this.hp[i] = maxHp;
-      this.maxHp[i] = maxHp;
-      this.attackDamage[i] = dmg;
-      this.aggroPlayerSlot[i] = -1;
-      this.nextActionTick[i] = (i % 10) + 2;
-      this.respawnTick[i] = 0;
-      this.deathAnimUntilTick[i] = 0;
-    }
+  private initMonster(idx: number, mapId: number, kind: number, sx: number, sy: number, maxHp: number, dmg: number): void {
+    this.active[idx] = 1;
+    this.alive[idx] = 1;
+    this.mapId[idx] = mapId;
+    this.archetype[idx] = kind;
+    this.tx[idx] = sx;
+    this.ty[idx] = sy;
+    this.homeTx[idx] = sx;
+    this.homeTy[idx] = sy;
+    this.facing[idx] = idx & 7;
+    this.animState[idx] = ENTITY_ANIM_STATE.IDLE;
+    this.hp[idx] = maxHp;
+    this.maxHp[idx] = maxHp;
+    this.attackDamage[idx] = dmg;
+    this.aggroPlayerSlot[idx] = -1;
+    this.nextActionTick[idx] = (idx % 10) + 2;
+    this.respawnTick[idx] = 0;
+    this.deathAnimUntilTick[idx] = 0;
+    this.teleExecTick[idx] = 0;
   }
 
   findIndexByEntityId(targetEntityId: number): number {
     const idx = targetEntityId - MONSTER_ENTITY_ID_BASE;
-    if (idx < 0 || idx >= this.capacity) {
-      return -1;
-    }
-    if ((this.active[idx] ?? 0) === 0 || (this.alive[idx] ?? 0) === 0) {
+    if (idx < 0 || idx >= this.capacity || (this.active[idx] ?? 0) === 0 || (this.alive[idx] ?? 0) === 0) {
       return -1;
     }
     return idx;
   }
 
   setAggro(monsterIdx: number, attackerSlot: number): void {
-    if (monsterIdx < 0 || monsterIdx >= this.capacity) {
-      return;
-    }
-    if ((this.active[monsterIdx] ?? 0) === 1 && (this.alive[monsterIdx] ?? 0) === 1) {
+    if (monsterIdx >= 0 && monsterIdx < this.capacity && (this.active[monsterIdx] ?? 0) === 1 && (this.alive[monsterIdx] ?? 0) === 1) {
       this.aggroPlayerSlot[monsterIdx] = attackerSlot;
     }
   }
 
   clearAggroForPlayer(playerSlot: number): void {
     for (let i = 0; i < this.capacity; i++) {
-      if ((this.aggroPlayerSlot[i] ?? -1) === playerSlot) {
-        this.aggroPlayerSlot[i] = -1;
-      }
+      if ((this.aggroPlayerSlot[i] ?? -1) === playerSlot) this.aggroPlayerSlot[i] = -1;
     }
   }
 
   killMonster(idx: number, currentTick: number): void {
+    const isBoss = (this.archetype[idx] ?? 0) === MONSTER_ARCHETYPE.VOID_WEAVER;
     this.alive[idx] = 0;
     this.hp[idx] = 0;
     this.animState[idx] = ENTITY_ANIM_STATE.DEAD;
     this.aggroPlayerSlot[idx] = -1;
+    this.teleExecTick[idx] = 0;
     this.deathAnimUntilTick[idx] = (currentTick + DEATH_ANIM_TICKS) >>> 0;
-    this.respawnTick[idx] = (currentTick + RESPAWN_TICKS) >>> 0;
+    this.respawnTick[idx] = (currentTick + (isBoss ? BOSS_RESPAWN_TICKS : RESPAWN_TICKS)) >>> 0;
   }
 
   stepMonsters(
     currentTick: number,
     players: PlayerPool,
     onAttackEvent: MonsterAttackEventCallback,
+    onTelegraph?: MonsterTelegraphCallback,
   ): void {
     for (let i = 0; i < this.capacity; i++) {
-      if ((this.active[i] ?? 0) === 0) {
-        continue;
-      }
+      if ((this.active[i] ?? 0) === 0) continue;
       if ((this.alive[i] ?? 0) === 0) {
         if (isTickReached(currentTick, this.respawnTick[i] ?? 0)) {
           this.alive[i] = 1;
@@ -203,15 +196,22 @@ export class MonsterPool {
           this.animState[i] = ENTITY_ANIM_STATE.IDLE;
           this.aggroPlayerSlot[i] = -1;
           this.deathAnimUntilTick[i] = 0;
+          this.teleExecTick[i] = 0;
           this.nextActionTick[i] = (currentTick + 10) >>> 0;
         }
         continue;
       }
 
-      if (!isTickReached(currentTick, this.nextActionTick[i] ?? 0)) {
+      const teleTick = this.teleExecTick[i] ?? 0;
+      if (teleTick > 0 && isTickReached(currentTick, teleTick)) {
+        this.teleExecTick[i] = 0;
+        this.resolveTelegraph(i, currentTick, players, onAttackEvent);
+        this.nextActionTick[i] = (currentTick + ATTACK_COOLDOWN_TICKS) >>> 0;
         continue;
       }
+      if (teleTick > 0 || !isTickReached(currentTick, this.nextActionTick[i] ?? 0)) continue;
 
+      const mMap = this.mapId[i] ?? MAP_ID.NEBULA_OUTPOST;
       const mx = this.tx[i] ?? 0;
       const my = this.ty[i] ?? 0;
       const hx = this.homeTx[i] ?? mx;
@@ -224,7 +224,8 @@ export class MonsterPool {
           (players.active[targetSlot] ?? 0) === 1 &&
           (players.state[targetSlot] ?? 0) === SESSION_STATE.ACTIVE &&
           (players.dead[targetSlot] ?? 0) === 0 &&
-          !isInSafeZone(players.tx[targetSlot] ?? 0, players.ty[targetSlot] ?? 0) &&
+          (players.prog.mapId[targetSlot] ?? MAP_ID.NEBULA_OUTPOST) === mMap &&
+          !isSafeTileOnMap(mMap, players.tx[targetSlot] ?? 0, players.ty[targetSlot] ?? 0) &&
           !(graceUntil > 0 && !isTickReached(currentTick, graceUntil)) &&
           chebyshevDistance(mx, my, hx, hy) <= LEASH_RANGE_TILES;
         if (!valid) {
@@ -237,55 +238,102 @@ export class MonsterPool {
         const px = players.tx[targetSlot] ?? 0;
         const py = players.ty[targetSlot] ?? 0;
         const dist = chebyshevDistance(mx, my, px, py);
+        const arch = this.archetype[i] ?? MONSTER_ARCHETYPE.PORING;
+        const useTelegraph =
+          onTelegraph !== undefined &&
+          (arch === MONSTER_ARCHETYPE.GUNNER ||
+            arch === MONSTER_ARCHETYPE.VOID_WEAVER ||
+            arch === MONSTER_ARCHETYPE.HIVE_POD ||
+            (arch === MONSTER_ARCHETYPE.CRAWLER && dist >= 2 && dist <= 4 && (currentTick % 3) === 0));
+        if (useTelegraph && dist <= (arch === MONSTER_ARCHETYPE.GUNNER || arch === MONSTER_ARCHETYPE.VOID_WEAVER ? GUNNER_RANGE_TILES : 4)) {
+          const shape = arch === MONSTER_ARCHETYPE.GUNNER ? TELEGRAPH_SHAPE.LINE : TELEGRAPH_SHAPE.CIRCLE;
+          const radius = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 3 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 2 : 1;
+          this.teleShape[i] = shape;
+          this.teleTx[i] = px;
+          this.teleTy[i] = py;
+          this.teleRadius[i] = radius;
+          this.teleDmg[i] = this.attackDamage[i] ?? 12;
+          this.teleExecTick[i] = (currentTick + TELEGRAPH_WINDUP_TICKS) >>> 0;
+          this.animState[i] = ENTITY_ANIM_STATE.CAST;
+          onTelegraph(mMap, shape, TELEGRAPH_COLOR.ENEMY_RED, mx, my, px, py, radius, TELEGRAPH_WINDUP_TICKS, this.entityId[i] ?? 0);
+          continue;
+        }
         if (dist <= ATTACK_RANGE_TILES) {
-          const dmg = this.attackDamage[i] ?? 10;
-          const prevHp = players.hp[targetSlot] ?? 0;
-          let nextHp = prevHp - dmg;
-          let flags: number = COMBAT_EVENT_FLAG_BITS.COMBAT_TAGGED;
-          players.lastCombatTick[targetSlot] = currentTick >>> 0;
-          if (nextHp <= 0) {
-            nextHp = 0;
-            players.dead[targetSlot] = 1;
-            players.deathTick[targetSlot] = currentTick >>> 0;
-            players.castCompleteTick[targetSlot] = 0;
-            players.animState[targetSlot] = ENTITY_ANIM_STATE.DEAD;
-            flags |= COMBAT_EVENT_FLAG_BITS.PLAYER_DIED;
-            this.clearAggroForPlayer(targetSlot);
-          }
-          players.hp[targetSlot] = nextHp;
-          players.dirtyMask[targetSlot] = 1;
+          this.applyHitToPlayer(i, targetSlot, players, this.attackDamage[i] ?? 10, currentTick, onAttackEvent);
           this.animState[i] = ENTITY_ANIM_STATE.ATTACK;
           this.nextActionTick[i] = (currentTick + ATTACK_COOLDOWN_TICKS) >>> 0;
-          onAttackEvent(
-            this.entityId[i] ?? 0,
-            players.entityId[targetSlot] ?? 0,
-            -dmg,
-            nextHp,
-            flags,
-          );
-        } else {
+        } else if (arch !== MONSTER_ARCHETYPE.HIVE_POD) {
           this.moveStep(i, px > mx ? 1 : px < mx ? -1 : 0, py > my ? 1 : py < my ? -1 : 0);
           this.nextActionTick[i] = (currentTick + 5) >>> 0;
         }
         continue;
       }
 
-      if (chebyshevDistance(mx, my, hx, hy) > 4) {
-        this.moveStep(i, hx > mx ? 1 : hx < mx ? -1 : 0, hy > my ? 1 : hy < my ? -1 : 0);
-      } else {
-        const r = this.nextRand();
-        const dx = (r % 3) - 1;
-        const dy = ((r >>> 2) % 3) - 1;
-        this.moveStep(i, dx, dy);
+      if ((this.archetype[i] ?? 0) !== MONSTER_ARCHETYPE.HIVE_POD) {
+        if (chebyshevDistance(mx, my, hx, hy) > 4) {
+          this.moveStep(i, hx > mx ? 1 : hx < mx ? -1 : 0, hy > my ? 1 : hy < my ? -1 : 0);
+        } else {
+          const r = this.nextRand();
+          this.moveStep(i, (r % 3) - 1, ((r >>> 2) % 3) - 1);
+        }
       }
       this.nextActionTick[i] = (currentTick + ROAM_COOLDOWN_TICKS) >>> 0;
     }
   }
 
+  private resolveTelegraph(idx: number, currentTick: number, players: PlayerPool, onAttackEvent: MonsterAttackEventCallback): void {
+    const mMap = this.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST;
+    const dstX = this.teleTx[idx] ?? 0;
+    const dstY = this.teleTy[idx] ?? 0;
+    const radius = this.teleRadius[idx] ?? 1;
+    const dmg = this.teleDmg[idx] ?? 12;
+    for (let slot = 0; slot < players.capacity; slot++) {
+      if ((players.active[slot] ?? 0) === 0 || (players.dead[slot] ?? 0) === 1) continue;
+      if ((players.prog.mapId[slot] ?? MAP_ID.NEBULA_OUTPOST) !== mMap) continue;
+      const px = players.tx[slot] ?? 0;
+      const py = players.ty[slot] ?? 0;
+      if (isSafeTileOnMap(mMap, px, py)) continue;
+      if (chebyshevDistance(px, py, dstX, dstY) <= radius) {
+        this.applyHitToPlayer(idx, slot, players, dmg, currentTick, onAttackEvent);
+      }
+    }
+    this.animState[idx] = ENTITY_ANIM_STATE.IDLE;
+  }
+
+  private applyHitToPlayer(
+    idx: number,
+    slot: number,
+    players: PlayerPool,
+    dmg: number,
+    currentTick: number,
+    onAttackEvent: MonsterAttackEventCallback,
+  ): void {
+    const graceUntil = players.wakeGraceUntilTick[slot] ?? 0;
+    if (graceUntil > 0 && !isTickReached(currentTick, graceUntil)) {
+      return;
+    }
+    const prevHp = players.hp[slot] ?? 0;
+    let nextHp = prevHp - dmg;
+    let flags: number = COMBAT_EVENT_FLAG_BITS.COMBAT_TAGGED;
+    players.lastCombatTick[slot] = currentTick >>> 0;
+    if (nextHp <= 0) {
+      nextHp = 0;
+      players.dead[slot] = 1;
+      players.deathTick[slot] = currentTick >>> 0;
+      players.castCompleteTick[slot] = 0;
+      players.animState[slot] = ENTITY_ANIM_STATE.DEAD;
+      flags |= COMBAT_EVENT_FLAG_BITS.PLAYER_DIED;
+      this.clearAggroForPlayer(slot);
+    }
+    players.hp[slot] = nextHp;
+    players.dirtyMask[slot] = 1;
+    onAttackEvent(this.entityId[idx] ?? 0, players.entityId[slot] ?? 0, -dmg, nextHp, flags);
+  }
+
   private moveStep(idx: number, dx: number, dy: number): void {
     const nx = clampTile((this.tx[idx] ?? 0) + dx);
     const ny = clampTile((this.ty[idx] ?? 0) + dy);
-    if (isInSafeZone(nx, ny)) {
+    if (isSafeTileOnMap(this.mapId[idx] ?? MAP_ID.NEBULA_OUTPOST, nx, ny)) {
       this.animState[idx] = ENTITY_ANIM_STATE.IDLE;
       return;
     }

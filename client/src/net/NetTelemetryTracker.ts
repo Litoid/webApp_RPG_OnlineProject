@@ -1,3 +1,4 @@
+// made by alienGraphs | client/src/net/NetTelemetryTracker.ts
 import type { NetStability, NetTelemetry } from './WsTransportTypes.js';
 
 const TRAFFIC_WINDOW_MS = 1000;
