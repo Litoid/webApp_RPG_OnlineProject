@@ -72,6 +72,7 @@ export class IsometricScene {
   private deathElapsedMs = 0;
   private smoothFrameMs = 16.6;
   private shakeIntensity = 0;
+  private shakeDurationMs = 180;
   private shakeEndMs = 0;
 
   constructor(
@@ -122,8 +123,10 @@ export class IsometricScene {
   rotateCamera(deltaRad: number): void { this.proj.orbitYaw(deltaRad); }
 
   triggerShake(intensity = 5, durationMs = 180): void {
+    const dur = Math.max(80, durationMs);
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
-    this.shakeEndMs = Math.max(this.shakeEndMs, this.animTimeMs + durationMs);
+    this.shakeDurationMs = Math.max(this.shakeDurationMs, dur);
+    this.shakeEndMs = Math.max(this.shakeEndMs, this.animTimeMs + dur);
   }
 
   spawnChestBurst(tx: number, ty: number): void {
@@ -216,10 +219,12 @@ export class IsometricScene {
 
     ctx.save();
     if (nowMs < this.shakeEndMs) {
-      const amt = this.shakeIntensity * ((this.shakeEndMs - nowMs) / 180);
+      const ratio = Math.max(0, Math.min(1, (this.shakeEndMs - nowMs) / this.shakeDurationMs));
+      const amt = this.shakeIntensity * ratio;
       ctx.translate((Math.random() - 0.5) * amt * 2, (Math.random() - 0.5) * amt * 2);
     } else {
       this.shakeIntensity = 0;
+      this.shakeDurationMs = 180;
     }
 
     drawTwilightSky(ctx, w, h, mapId);
@@ -235,11 +240,56 @@ export class IsometricScene {
     drawTwilightMapProps(ctx, this.proj, mapId, this.pt, nowMs);
 
     this.wakeOverlay.render(ctx, this.proj, selfPos.x, selfPos.y, nowMs);
+    this.vfx.renderPlayerCastCircles(ctx, this.proj, nowMs, this.store);
     this.billboards.render(ctx, this.proj, this.store, nowMs);
     this.vfx.renderOverlayLayer(ctx, this.proj, nowMs, this.store);
     this.drawFireflies(ctx, mapId, nowMs);
     drawPlayerLanternAndVignette(ctx, this.proj, selfPos.x, selfPos.y, mapId, this.pt);
     ctx.restore();
+
+    this.renderDamageAndLowHpVignette(ctx, w, h, nowMs);
+  }
+
+  private renderDamageAndLowHpVignette(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    nowMs: number,
+  ): void {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = Math.hypot(cx, cy);
+
+    // 1. Progressive low-HP darkening + heartbeat red vignette (<50% HP)
+    const hp = this.store.selfHp ?? this.store.selfMaxHp ?? 100;
+    const maxHp = Math.max(1, this.store.selfMaxHp ?? 100);
+    const hpRatio = Math.max(0, Math.min(1, hp / maxHp));
+    if (!this.deathActive && hpRatio < 0.5) {
+      const severity = (0.5 - hpRatio) / 0.5; // 0..1
+      const pulse = 0.5 + 0.5 * Math.sin(nowMs * (0.0055 + severity * 0.0085));
+      const innerR = outerR * Math.max(0.18, 0.56 - severity * 0.34);
+      const redAlpha = Math.min(0.68, severity * (0.34 + pulse * 0.24));
+      const darkAlpha = Math.min(0.76, severity * severity * (0.52 + pulse * 0.22));
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      grad.addColorStop(0.62, `rgba(168, 12, 24, ${redAlpha.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(18, 2, 6, ${Math.max(redAlpha, darkAlpha).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 2. Sharp red screen-edge flash when getting hit (340ms decay)
+    const hitAge = this.store.lastHitAtMs ? performance.now() - this.store.lastHitAtMs : 9999;
+    if (hitAge >= 0 && hitAge < 340) {
+      const t = 1 - hitAge / 340;
+      const edgeAlpha = 0.62 * t * t;
+      const hitGrad = ctx.createRadialGradient(cx, cy, outerR * 0.38, cx, cy, outerR);
+      hitGrad.addColorStop(0, 'rgba(255, 24, 38, 0)');
+      hitGrad.addColorStop(0.7, `rgba(255, 24, 38, ${(edgeAlpha * 0.55).toFixed(3)})`);
+      hitGrad.addColorStop(1, `rgba(255, 24, 38, ${edgeAlpha.toFixed(3)})`);
+      ctx.fillStyle = hitGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
   }
 
   private drawVisibleTerrain(ctx: CanvasRenderingContext2D, mapId: number): void {

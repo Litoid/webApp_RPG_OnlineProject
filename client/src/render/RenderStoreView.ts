@@ -1,7 +1,6 @@
 // made by alienGraphs | client/src/render/RenderStoreView.ts
 import type { ClientEntity, WorldStateStore } from '../net/WorldStateStore.js';
 
-// ===== PHASE 3 TELEGRAPH & SOCIAL TYPES =====
 export interface RenderTelegraph {
   shape: number;
   color: number;
@@ -11,7 +10,8 @@ export interface RenderTelegraph {
   dstTy: number;
   radius: number;
   startMs: number;
-  durationMs: number;
+  endMs?: number;
+  durationMs?: number;
   casterId: number;
 }
 
@@ -23,12 +23,12 @@ export interface RenderSocialBubble {
   emoteUntilMs?: number;
 }
 
-// ===== STRUCTURAL STORE VIEW =====
 export type RenderStoreView = WorldStateStore & {
   readonly currentMapId?: number;
   readonly selfHp?: number;
   readonly selfMaxHp?: number;
   readonly selfLevel?: number;
+  readonly lastHitAtMs?: number;
   readonly playerDead?: boolean;
   readonly equipIds?: Uint16Array;
   readonly telegraphs?: readonly RenderTelegraph[];

@@ -23,6 +23,75 @@ export function getElementPalette(skillId: number): ElementPalette {
   return { main: '#5ee8ff', core: '#dcf8ff', rgb: '94, 232, 255' };
 }
 
+// ===== PLAYER-CHILD ROTATING CYAN 7-POINT RUNE STAR (BENEATH FEET) =====
+export function drawPlayerCastRuneStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  progress: number,
+  nowMs: number,
+): void {
+  const p = Math.max(0, Math.min(1, progress));
+  const r = scale * (0.76 + p * 0.14);
+  const rotCw = nowMs * 0.0026;
+  const rotCcw = -nowMs * 0.0018;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, 0.56);
+
+  ctx.fillStyle = `rgba(72, 225, 255, ${0.12 + p * 0.12})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.rotate(rotCw);
+  ctx.strokeStyle = 'rgba(94, 240, 255, 0.94)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 7-point star (heptagram {7/3})
+  ctx.strokeStyle = '#e6fbff';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  const points = 7;
+  const step = 3;
+  for (let i = 0; i <= points; i++) {
+    const idx = (i * step) % points;
+    const a = (idx * Math.PI * 2) / points - Math.PI * 0.5;
+    const px = Math.cos(a) * r * 0.9;
+    const py = Math.sin(a) * r * 0.9;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.rotate(rotCcw);
+  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = 'rgba(130, 245, 255, 0.72)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.64, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Cast progress arc
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.34, -Math.PI * 0.5, -Math.PI * 0.5 + p * Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 // ===== CLOCKWISE-ROTATING ARCANE/SCI-FI MAGIC RUNE CIRCLE =====
 export function drawMagicCircle(
   ctx: CanvasRenderingContext2D,
@@ -63,19 +132,6 @@ export function drawMagicCircle(
     ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
   ctx.stroke();
-
-  ctx.strokeStyle = pal.core;
-  ctx.lineWidth = 1.4;
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4 + Math.PI / 8;
-    ctx.save();
-    ctx.rotate(a);
-    ctx.beginPath();
-    ctx.moveTo(r * 0.82, -2.5); ctx.lineTo(r * 0.82, 2.5);
-    ctx.moveTo(r * 0.77, 0); ctx.lineTo(r * 0.87, 0);
-    ctx.stroke();
-    ctx.restore();
-  }
   ctx.restore();
 
   ctx.save();
@@ -101,11 +157,6 @@ export function drawMagicCircle(
     }
     ctx.stroke();
   }
-  ctx.strokeStyle = `rgba(${pal.rgb}, 0.95)`;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * (0.22 + p * 0.44), -Math.PI * 0.5, -Math.PI * 0.5 + p * Math.PI * 2);
-  ctx.stroke();
   ctx.restore();
 
   ctx.restore();
@@ -163,7 +214,7 @@ export function drawCastSpiralRibbons(
   ctx.restore();
 }
 
-// ===== TELEGRAPHS & AIM MARKERS =====
+// ===== TELEGRAPHS & GROUND AIM MARKERS =====
 export function getTelegraphRgb(color: number): string {
   if (color === TELEGRAPH_COLOR.FIRE) return '255, 118, 42';
   if (color === TELEGRAPH_COLOR.ICE) return '72, 210, 255';
@@ -182,21 +233,16 @@ export function drawTelegraphShape(
   dy: number,
   radiusPx: number,
   progress: number,
-  nowMs = 0,
+  _nowMs = 0,
 ): void {
   const rgb = getTelegraphRgb(color);
   const p = Math.max(0, Math.min(1, progress));
-  if (shape === TELEGRAPH_SHAPE.CIRCLE && nowMs > 0) {
-    const skillMap = color === TELEGRAPH_COLOR.FIRE ? 1 : color === TELEGRAPH_COLOR.ICE ? 5 : color === TELEGRAPH_COLOR.LIGHTNING ? 7 : 10;
-    drawMagicCircle(ctx, dx, dy, Math.max(24, radiusPx), skillMap, p, nowMs, 1.0);
-    return;
-  }
   ctx.save();
   if (shape === TELEGRAPH_SHAPE.LINE) {
-    ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
-    ctx.lineWidth = Math.max(10, radiusPx * 0.45);
+    ctx.strokeStyle = `rgba(${rgb}, 0.36)`;
+    ctx.lineWidth = Math.max(12, radiusPx * 0.5);
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(dx, dy); ctx.stroke();
-    ctx.strokeStyle = `rgba(${rgb}, ${0.55 + p * 0.4})`;
+    ctx.strokeStyle = `rgba(${rgb}, ${0.58 + p * 0.38})`;
     ctx.lineWidth = Math.max(3, 6 * p);
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(dx, dy); ctx.stroke();
   } else if (shape === TELEGRAPH_SHAPE.CONE) {
@@ -204,13 +250,15 @@ export function drawTelegraphShape(
     const len = Math.max(radiusPx * 1.6, Math.hypot(dx - sx, dy - sy));
     ctx.fillStyle = `rgba(${rgb}, 0.24)`;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, len, ang - 0.42, ang + 0.42); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = `rgba(${rgb}, 0.42)`;
+    ctx.fillStyle = `rgba(${rgb}, 0.44)`;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, len * p, ang - 0.42, ang + 0.42); ctx.closePath(); ctx.fill();
   } else {
-    ctx.fillStyle = `rgba(${rgb}, 0.2)`;
+    ctx.fillStyle = `rgba(${rgb}, 0.22)`;
     ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx, radiusPx * 0.56, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
-    ctx.lineWidth = 2;
+    ctx.fillStyle = `rgba(${rgb}, 0.34)`;
+    ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx * p, radiusPx * 0.56 * p, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = `rgba(${rgb}, 0.92)`;
+    ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx, radiusPx * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
@@ -224,24 +272,53 @@ export function drawAimMarker(
   dy: number,
   shape: number,
   radiusPx: number,
-  skillId = 1,
+  inRange = true,
   nowMs = 0,
 ): void {
-  if (shape !== TELEGRAPH_SHAPE.LINE && shape !== TELEGRAPH_SHAPE.CONE) {
-    drawMagicCircle(ctx, dx, dy, Math.max(24, radiusPx), skillId, 0.55, nowMs || performance.now(), 1.0);
-    return;
-  }
+  const pulse = 0.5 + 0.5 * Math.sin((nowMs || performance.now()) * (inRange ? 0.008 : 0.018));
+  const rgb = inRange ? '94, 240, 255' : '255, 64, 64';
+  const fillAlpha = inRange ? 0.16 + pulse * 0.06 : 0.22 + pulse * 0.14;
+  const strokeAlpha = inRange ? 0.85 + pulse * 0.15 : 0.88 + pulse * 0.12;
+
   ctx.save();
-  ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = 'rgba(94, 240, 255, 0.92)';
-  ctx.fillStyle = 'rgba(94, 240, 255, 0.16)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(${rgb}, ${strokeAlpha})`;
+  ctx.fillStyle = `rgba(${rgb}, ${fillAlpha})`;
+  ctx.lineWidth = inRange ? 2.2 : 2.8;
+
   if (shape === TELEGRAPH_SHAPE.LINE) {
+    ctx.setLineDash([7, 5]);
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(dx, dy); ctx.stroke();
-  } else {
+    ctx.setLineDash([]);
+  } else if (shape === TELEGRAPH_SHAPE.CONE) {
     const ang = Math.atan2(dy - sy, dx - sx);
     const len = Math.max(radiusPx * 1.6, Math.hypot(dx - sx, dy - sy));
-    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, len, ang - 0.42, ang + 0.42); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, len, ang - 0.42, ang + 0.42); ctx.closePath();
+    ctx.fill();
+    ctx.setLineDash([7, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    const r = Math.max(22, radiusPx);
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, r, r * 0.56, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.setLineDash(inRange ? [6, 4] : [8, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Inner crosshair or red out-of-range X
+    ctx.lineWidth = inRange ? 1.5 : 2.6;
+    if (inRange) {
+      ctx.beginPath();
+      ctx.ellipse(dx, dy, r * 0.24, r * 0.13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const xr = Math.min(14, r * 0.32);
+      ctx.beginPath();
+      ctx.moveTo(dx - xr, dy - xr * 0.56); ctx.lineTo(dx + xr, dy + xr * 0.56);
+      ctx.moveTo(dx + xr, dy - xr * 0.56); ctx.lineTo(dx - xr, dy + xr * 0.56);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }

@@ -103,6 +103,7 @@ export class BillboardSprites {
     srcY = 0,
     srcW = 0,
     srcH = 0,
+    flashWhite = false,
   ): void {
     const rw = Math.max(1, Math.round(w));
     const rh = Math.max(1, Math.round(h));
@@ -110,6 +111,9 @@ export class BillboardSprites {
     const ry = Math.round(footY);
     ctx.save();
     ctx.imageSmoothingEnabled = sprite instanceof HTMLImageElement;
+    if (flashWhite) {
+      ctx.filter = 'brightness(2.2) saturate(0.25)';
+    }
     ctx.translate(rx, ry);
     if (skewX !== 0) ctx.transform(1, 0, skewX, 1, 0, 0);
     ctx.scale((mirrorX ? -1 : 1) * scaleX, scaleY);
@@ -174,7 +178,7 @@ export class BillboardSprites {
     }
 
     const isFlashing = ent.hitFlashUntilMs > nowMs && !isDead;
-    const recoilX = isFlashing ? Math.sin(nowMs * 0.08) * 2.5 : 0;
+    const recoilX = isFlashing ? Math.sin(nowMs * 0.09) * 2.8 : 0;
 
     if (ent.kind === ENTITY_KIND.PLAYER) {
       this.drawPlayer(ctx, ent, sx, sy, scale, store, baseDir5, mirrorX, isSelf, isDead, isFlashing, recoilX, nowMs);
@@ -202,7 +206,7 @@ export class BillboardSprites {
     const sprinting = isSelf && localSpeed > 1.15;
     const walking = !isDead && (ent.animState === ENTITY_ANIM_STATE.WALK || localWalking);
     const atkAge = isSelf && store.lastAttackAtMs > 0 ? nowMs - store.lastAttackAtMs : 9999;
-    const attacking = !isDead && (ent.animState === ENTITY_ANIM_STATE.ATTACK || atkAge < 260);
+    const attacking = !isDead && (ent.animState === ENTITY_ANIM_STATE.ATTACK || atkAge < 280);
     const castAge = isSelf && store.lastCastAtMs > 0 ? nowMs - store.lastCastAtMs : 9999;
     const casting = !isDead && (ent.animState === ENTITY_ANIM_STATE.CAST || castAge < 520);
     const visualState = isDead
@@ -219,7 +223,7 @@ export class BillboardSprites {
 
     // Grounded contact shadow directly beneath feet
     const shadowScale = sprinting ? 0.42 : 0.36;
-    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.25)' : 'rgba(8, 10, 20, 0.5)';
+    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.25)' : 'rgba(8, 10, 20, 0.54)';
     ctx.beginPath();
     ctx.ellipse(sx, sy + 2, scale * shadowScale, scale * 0.16, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -230,59 +234,51 @@ export class BillboardSprites {
     const walkPhase = nowMs * strideFreq + ent.entityId;
     const strideBounce = Math.abs(Math.sin(walkPhase));
 
-    // Snappy stride compression + forward lean instead of static wobble
-    const atkProg = attacking ? Math.min(1, atkAge / 240) : 0;
+    // Planted feet during attack/cast; grounded micro-stride when walking/running
+    const atkProg = attacking ? Math.min(1, atkAge / 260) : 0;
     const atkStrike = attacking ? Math.sin(atkProg * Math.PI) : 0;
     const scaleY = isDead
       ? 1
       : attacking
-        ? 1 - atkStrike * 0.06
+        ? 1 - atkStrike * 0.05
         : casting
-          ? 1 + Math.sin(nowMs * 0.012) * 0.025
+          ? 1 + Math.sin(nowMs * 0.012) * 0.018
           : walking
-            ? 1 - strideBounce * 0.045
-            : 1 + breathWave * 0.014;
+            ? 1 - strideBounce * 0.04
+            : 1 + breathWave * 0.012;
     const scaleX = isDead
       ? 1
       : attacking
-        ? 1 + atkStrike * 0.06
+        ? 1 + atkStrike * 0.05
         : walking
-          ? 1 + strideBounce * 0.025
-          : 1 - breathWave * 0.006;
+          ? 1 + strideBounce * 0.022
+          : 1 - breathWave * 0.005;
     const leanDir = mirrorX ? -1 : 1;
-    const skewX = isDead
+    const skewX = isDead || casting
       ? 0
       : attacking
-        ? leanDir * atkStrike * 0.18
+        ? leanDir * atkStrike * 0.12
         : walking
-          ? leanDir * (sprinting ? 0.11 : 0.055) + Math.sin(walkPhase) * 0.03
+          ? leanDir * (sprinting ? 0.08 : 0.04)
           : 0;
-    const stepLift = walking ? Math.pow(strideBounce, 1.8) * (sprinting ? 3.2 : 1.8) : casting ? 1.5 + Math.sin(nowMs * 0.01) * 1.2 : 0;
-    const lungeX = attacking ? (mirrorX ? 1 : -1) * atkStrike * scale * 0.24 : 0;
+    const stepLift = attacking || casting
+      ? 0
+      : walking
+        ? Math.pow(strideBounce, 1.8) * (sprinting ? 2.2 : 1.1)
+        : 0;
+    const lungeX = attacking ? (mirrorX ? 1 : -1) * atkStrike * scale * 0.14 : 0;
 
     const w = sheet ? scale * 1.32 : scale * 1.02;
     const h = sheet ? scale * 1.68 : scale * 1.28;
-    // Plant feet directly into shadow center (sy + 6 compensates for slight WebP antialias edge)
-    const footY = sy + (sheet ? 6 : 3) - stepLift;
+    const footTrim = sheet ? this.assets.getFootTrimRatio('player_novice', baseDir5, 5) : 0;
+    const footY = sy + 2 + (sheet ? footTrim * h : 1) - stepLift;
 
-    // Subtle cast halo behind character when channeling
-    if (casting) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(110, 240, 255, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(sx, sy - h * 0.48, scale * (0.48 + Math.sin(nowMs * 0.014) * 0.06), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (isFlashing) ctx.globalAlpha = 0.82;
     if (sheet) {
       const cellW = sheet.naturalWidth / 5;
       const cellH = sheet.naturalHeight;
       this.drawAnchoredSprite(
         ctx, sheet, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX,
-        baseDir5 * cellW, 0, cellW, cellH,
+        baseDir5 * cellW, 0, cellW, cellH, isFlashing,
       );
     } else {
       const frame = walking ? Math.floor(nowMs / 115) & 3 : 0;
@@ -290,7 +286,7 @@ export class BillboardSprites {
       const sprite = isDrawableSprite(candidate)
         ? candidate
         : this.assets.procedural.getPlayerFrame(baseDir5, visualState, frame);
-      this.drawAnchoredSprite(ctx, sprite, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX);
+      this.drawAnchoredSprite(ctx, sprite, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY, skewX, 0, 0, 0, 0, isFlashing);
       if (!isDead && isSelf) {
         const overlayY = sy - (scaleY - 1) * h * 0.5;
         drawEquippedGearOverlay(
@@ -299,9 +295,8 @@ export class BillboardSprites {
         );
       }
     }
-    ctx.globalAlpha = 1;
 
-    // Dynamic melee weapon slash arc on attack strike
+    // Dynamic staff bolt / melee slash arc on attack strike
     if (attacking && atkProg < 0.95) {
       const slashAlpha = 1 - atkProg;
       const dirSign = mirrorX ? 1 : -1;
@@ -309,13 +304,13 @@ export class BillboardSprites {
       const endA = dirSign > 0 ? 0.65 + atkProg * 0.5 : Math.PI + 1.2 - atkProg * 0.5;
       ctx.save();
       ctx.strokeStyle = `rgba(110, 245, 255, ${0.85 * slashAlpha})`;
-      ctx.lineWidth = 4.5 * (1 - atkProg * 0.5);
+      ctx.lineWidth = 4.2 * (1 - atkProg * 0.5);
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(sx + lungeX, sy - h * 0.42, scale * 0.64, Math.min(startA, endA), Math.max(startA, endA));
+      ctx.arc(sx + lungeX, sy - h * 0.42, scale * 0.6, Math.min(startA, endA), Math.max(startA, endA));
       ctx.stroke();
       ctx.strokeStyle = `rgba(255, 255, 255, ${0.95 * slashAlpha})`;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.restore();
     }
@@ -326,7 +321,7 @@ export class BillboardSprites {
 
     const bubble = store.socialBubbles?.get(ent.entityId);
     if (bubble) {
-      let topY = sy - h - 4;
+      let topY = sy - h * (1 - footTrim) - 6;
       if (bubble.name) {
         this.drawPillLabel(ctx, sx, topY, bubble.name, '#dce8ff', 'rgba(10, 14, 28, 0.78)');
         topY -= 16;
@@ -354,7 +349,7 @@ export class BillboardSprites {
     const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER;
     const isSlime = arch === MONSTER_ARCHETYPE.PORING || arch === MONSTER_ARCHETYPE.DROPS || arch === MONSTER_ARCHETYPE.POPORING;
     const sizeMul = isBoss ? 1.85 : arch === MONSTER_ARCHETYPE.CRAWLER ? 1.28 : arch === MONSTER_ARCHETYPE.GUNNER ? 1.32 : 1.12;
-    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.2)' : 'rgba(8, 10, 20, 0.44)';
+    ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.2)' : 'rgba(8, 10, 20, 0.46)';
     ctx.beginPath(); ctx.ellipse(sx, sy + 2, scale * 0.36 * sizeMul, scale * 0.16 * sizeMul, 0, 0, Math.PI * 2); ctx.fill();
 
     const phase = nowMs * 0.0055 + ent.entityId * 1.3;
@@ -373,14 +368,17 @@ export class BillboardSprites {
     const isHiRes = sprite instanceof HTMLImageElement;
     const w = scale * (isHiRes ? 1.05 : 0.92) * sizeMul;
     const h = scale * (isHiRes ? 1.05 : 0.88) * sizeMul;
+    const footTrim = isHiRes ? this.assets.getFootTrimRatio(this.assets.getMonsterManifestKey(arch), 0, 1) : 0;
     if (isDead && isHiRes) ctx.globalAlpha = 0.45;
-    else if (isFlashing) ctx.globalAlpha = 0.82;
-    this.drawAnchoredSprite(ctx, sprite, sx + recoilX, sy + 6 - hoverLift, w, h, mirrorX, scaleX, scaleY, skewX);
+    this.drawAnchoredSprite(
+      ctx, sprite, sx + recoilX, sy + 2 + footTrim * h - hoverLift, w, h, mirrorX, scaleX, scaleY, skewX,
+      0, 0, 0, 0, isFlashing,
+    );
     ctx.globalAlpha = 1;
 
     if (!isDead && (ent.hpOrQty < ent.maxHpOrLockTicks || isTarget || isBoss)) {
       this.drawHpBar(ctx, sx, sy + 9, scale * (isBoss ? 1.5 : 0.88), ent.hpOrQty, ent.maxHpOrLockTicks, isBoss ? '#c048ff' : '#ff5e8c');
-      if (isBoss) this.drawPillLabel(ctx, sx, sy - h - 8, 'VOID WEAVER', '#f0c4ff', 'rgba(28, 12, 52, 0.88)');
+      if (isBoss) this.drawPillLabel(ctx, sx, sy - h * (1 - footTrim) - 8, 'VOID WEAVER', '#f0c4ff', 'rgba(28, 12, 52, 0.88)');
     }
   }
 
@@ -395,11 +393,12 @@ export class BillboardSprites {
     if (isDrawableSprite(npcImg)) {
       const w = scale * 1.38;
       const h = scale * 1.72;
-      this.drawAnchoredSprite(ctx, npcImg, sx, sy + 6, w, h, false, 1 - breathWave * 0.006, 1 + breathWave * 0.016);
+      const footTrim = this.assets.getFootTrimRatio(isHealer ? 'npc_healer' : 'npc_kafra', 0, 1);
+      this.drawAnchoredSprite(ctx, npcImg, sx, sy + 2 + footTrim * h, w, h, false, 1 - breathWave * 0.006, 1 + breathWave * 0.016);
       const label = isHealer ? 'Medic Aria' : 'Relay Warp';
       const color = isHealer ? '#b6ffe0' : '#b8f2ff';
       const bg = isHealer ? 'rgba(10, 24, 30, 0.86)' : 'rgba(12, 18, 36, 0.86)';
-      this.drawPillLabel(ctx, sx, sy - h - 4, label, color, bg);
+      this.drawPillLabel(ctx, sx, sy - h * (1 - footTrim) - 4, label, color, bg);
       return;
     }
 

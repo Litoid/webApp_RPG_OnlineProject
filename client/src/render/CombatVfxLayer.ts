@@ -12,6 +12,7 @@ import {
   drawMagicCircle,
   drawMagnumBreakEffect,
   drawMonsterSlashEffect,
+  drawPlayerCastRuneStar,
   drawProjectileBolt,
   drawSoulBoltEffect,
   drawTelegraphShape,
@@ -329,7 +330,8 @@ export class CombatVfxLayer {
         const tg = store.telegraphs[i]!;
         const sp = proj.worldToScreen(tg.srcTx, tg.srcTy, 0, this.pt);
         const dp = proj.worldToScreen(tg.dstTx, tg.dstTy, 0, this.pt2);
-        const progress = (nowMs - tg.startMs) / Math.max(100, tg.durationMs);
+        const durMs = Math.max(100, tg.endMs !== undefined ? tg.endMs - tg.startMs : (tg.durationMs ?? 600));
+        const progress = (nowMs - tg.startMs) / durMs;
         if (progress <= 1.08) {
           drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), progress, nowMs);
         }
@@ -338,10 +340,15 @@ export class CombatVfxLayer {
     if (store && store.aimSpellId && store.aimSpellId > 0) {
       const spDef = getSpellById(store.aimSpellId);
       const selfPos = getSelfWorldPos(store);
+      const aimTx = store.aimTx ?? this.hoverTx;
+      const aimTy = store.aimTy ?? this.hoverTy;
       const sp = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
-      const dp = proj.worldToScreen(store.aimTx ?? this.hoverTx, store.aimTy ?? this.hoverTy, 0, this.pt2);
+      const dp = proj.worldToScreen(aimTx, aimTy, 0, this.pt2);
       const r = spDef ? Math.max(1, spDef.aoeRadiusTiles) * scale : scale * 1.5;
-      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r, store.aimSpellId, nowMs);
+      const maxRange = spDef ? spDef.rangeTiles : 8;
+      const dist = Math.max(Math.abs(aimTx - selfPos.x), Math.abs(aimTy - selfPos.y));
+      const inRange = (spDef && spDef.rangeTiles <= 0) || dist <= maxRange + 0.5;
+      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r, inRange, nowMs);
     }
     if (this.ripple.active) {
       const age = nowMs - this.ripple.startedAtMs;
@@ -358,16 +365,29 @@ export class CombatVfxLayer {
         ctx.restore();
       }
     }
-    if (store) {
-      for (let i = 0; i < MAX_CASTS; i++) {
-        const c = this.casts[i];
-        if (!c || !c.active) continue;
-        const age = nowMs - c.startedAtMs;
-        if (age >= c.durationMs) { c.active = false; continue; }
+  }
+
+  renderPlayerCastCircles(
+    ctx: CanvasRenderingContext2D,
+    proj: IsoProjection,
+    nowMs: number,
+    store: RenderStoreView,
+  ): void {
+    const scale = proj.getTileScale();
+    const selfPos = getSelfWorldPos(store);
+    for (let i = 0; i < MAX_CASTS; i++) {
+      const c = this.casts[i];
+      if (!c || !c.active) continue;
+      const age = nowMs - c.startedAtMs;
+      if (age >= c.durationMs) { c.active = false; continue; }
+      if (c.entityId === store.selfId) {
+        const p = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
+        drawPlayerCastRuneStar(ctx, p.x, p.y + 2, scale, age / c.durationMs, nowMs);
+      } else {
         const ent = store.getEntityById(c.entityId);
         if (!ent) { c.active = false; continue; }
         const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
-        drawMagicCircle(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+        drawMagicCircle(ctx, p.x, p.y + 2, scale, c.skillId, age / c.durationMs, nowMs);
       }
     }
   }
@@ -380,15 +400,21 @@ export class CombatVfxLayer {
   ): void {
     const scale = proj.getTileScale();
     if (store) {
+      const selfPos = getSelfWorldPos(store);
       for (let i = 0; i < MAX_CASTS; i++) {
         const c = this.casts[i];
         if (!c || !c.active) continue;
         const age = nowMs - c.startedAtMs;
         if (age >= c.durationMs) continue;
-        const ent = store.getEntityById(c.entityId);
-        if (!ent) continue;
-        const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
-        drawCastSpiralRibbons(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+        if (c.entityId === store.selfId) {
+          const p = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
+          drawCastSpiralRibbons(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+        } else {
+          const ent = store.getEntityById(c.entityId);
+          if (!ent) continue;
+          const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
+          drawCastSpiralRibbons(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+        }
       }
     }
     for (let i = 0; i < MAX_PROJ; i++) {
