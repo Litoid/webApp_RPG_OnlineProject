@@ -6,6 +6,7 @@ import type { BaseDir5 } from './SpriteDirections.js';
 
 export type ManifestKey =
   | 'player_novice'
+  | 'portrait_normal'
   | 'npc_kafra'
   | 'npc_healer'
   | 'monster_poring'
@@ -40,18 +41,23 @@ export class AssetManifest {
   }
 
   async load(manifestUrl = '/assets/manifest.json'): Promise<void> {
+    await Promise.all([
+      this.loadManifestFile(manifestUrl),
+      this.loadManifestFile('/assets/portrait.json'),
+    ]);
+  }
+
+  private async loadManifestFile(url: string): Promise<void> {
     try {
-      const resp = await fetch(manifestUrl, { cache: 'no-cache' });
-      if (!resp.ok) {
-        return;
-      }
+      const resp = await fetch(url, { cache: 'no-cache' });
+      if (!resp.ok) return;
       const data = (await resp.json()) as ManifestMap;
       const keys = Object.keys(data) as ManifestKey[];
       await Promise.all(
         keys.map(async (key) => {
-          const url = data[key];
-          if (typeof url === 'string' && url.length > 0) {
-            await this.loadImage(key, url);
+          const imgUrl = data[key];
+          if (typeof imgUrl === 'string' && imgUrl.length > 0) {
+            await this.loadImage(key, imgUrl);
           }
         }),
       );
@@ -75,9 +81,7 @@ export class AssetManifest {
 
   getSprite(key: ManifestKey): SpriteSource | undefined {
     const ov = this.overrides.get(key);
-    if (ov) {
-      return ov;
-    }
+    if (ov) return ov;
     switch (key) {
       case 'player_novice':
         return this.procedural.getPlayerFrame(0, ENTITY_ANIM_STATE.IDLE, 0);
@@ -135,9 +139,7 @@ export class AssetManifest {
     animState: number = ENTITY_ANIM_STATE.IDLE,
   ): SpriteSource {
     const ov = this.overrides.get('player_novice');
-    if (ov) {
-      return ov;
-    }
+    if (ov) return ov;
     const baseDir5: BaseDir5 =
       typeof dirOrFacingBack === 'boolean' ? (dirOrFacingBack ? 4 : 0) : dirOrFacingBack;
     return this.procedural.getPlayerFrame(baseDir5, animState, frameIdx);
@@ -164,9 +166,7 @@ export class AssetManifest {
                   ? 'monster_void_weaver'
                   : 'monster_poring';
     const ov = this.overrides.get(key);
-    if (ov) {
-      return ov;
-    }
+    if (ov) return ov;
     return this.procedural.getMonsterFrame(archetype, baseDir5, animState, frameIdx);
   }
 
@@ -178,9 +178,7 @@ export class AssetManifest {
           ? 'drop_card'
           : 'drop_jellopy';
     const ov = this.overrides.get(key);
-    if (ov) {
-      return ov;
-    }
+    if (ov) return ov;
     return this.procedural.getDropSprite(itemId);
   }
 
@@ -195,7 +193,7 @@ export class AssetManifest {
   }
 
   getPortraitUrl(mood: PortraitMood = 'normal'): string {
-    return this.sparkArt.getPortraitUrl(mood);
+    return this.overrideUrls.get('portrait_normal') ?? this.sparkArt.getPortraitUrl(mood);
   }
 
   getSpellIconUrl(spellId: number): string {

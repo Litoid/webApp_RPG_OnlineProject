@@ -2,14 +2,20 @@
 import { getSpellById } from '@rpg/shared';
 import {
   drawAimMarker,
+  drawCastSpiralRibbons,
+  drawDustPuffEffect,
   drawFirstAidEffect,
+  drawFrostShardsEffect,
+  drawHitSparksEffect,
   drawJellyPopEffect,
+  drawLightningArcEffect,
   drawMagicCircle,
   drawMagnumBreakEffect,
   drawMonsterSlashEffect,
   drawProjectileBolt,
   drawSoulBoltEffect,
   drawTelegraphShape,
+  drawVoidNovaEffect,
 } from './CombatEffects.js';
 import {
   renderCastBanners,
@@ -26,6 +32,8 @@ interface SkillEffect {
   active: boolean;
   wx: number;
   wy: number;
+  srcX: number;
+  srcY: number;
   kind: number;
   startedAtMs: number;
   durationMs: number;
@@ -51,11 +59,20 @@ interface MoveRipple {
 
 const MAX_POPS = 48;
 const MAX_BANNERS = 16;
-const MAX_EFFECTS = 32;
+const MAX_EFFECTS = 40;
 const MAX_CASTS = 24;
 const MAX_PROJ = 24;
-const EFFECT_MONSTER_SLASH = 10;
-const EFFECT_JELLY_POP = 11;
+const EFFECT_FIRE_BURST = 1;
+const EFFECT_HEAL = 2;
+const EFFECT_NOVA_FIRE = 3;
+const EFFECT_FROST = 5;
+const EFFECT_LIGHTNING = 7;
+const EFFECT_VOID_NOVA = 10;
+const EFFECT_MONSTER_SLASH = 12;
+const EFFECT_JELLY_POP = 13;
+const EFFECT_HIT_SPARKS = 14;
+const EFFECT_CRIT_SPARKS = 15;
+const EFFECT_DUST_PUFF = 16;
 
 export class CombatVfxLayer {
   hoverTx = -1;
@@ -83,7 +100,7 @@ export class CombatVfxLayer {
       this.banners.push({ active: false, wx: 0, wy: 0, label: '', color: '#fff', startedAtMs: 0, durationMs: 900 });
     }
     for (let i = 0; i < MAX_EFFECTS; i++) {
-      this.effects.push({ active: false, wx: 0, wy: 0, kind: 1, startedAtMs: 0, durationMs: 550 });
+      this.effects.push({ active: false, wx: 0, wy: 0, srcX: 0, srcY: 0, kind: 1, startedAtMs: 0, durationMs: 550 });
     }
     for (let i = 0; i < MAX_CASTS; i++) {
       this.casts.push({ active: false, entityId: 0, skillId: 1, startedAtMs: 0, durationMs: 500 });
@@ -105,8 +122,12 @@ export class CombatVfxLayer {
     this.ripple.startedAtMs = nowMs;
   }
 
+  spawnDustPuff(wx: number, wy: number, _dirX = 0, _dirY = 0, nowMs = performance.now()): void {
+    this.spawnSkillEffect(wx, wy, EFFECT_DUST_PUFF, nowMs, wx, wy);
+  }
+
   spawnChestBurst(wx: number, wy: number, nowMs = performance.now()): void {
-    this.spawnSkillEffect(wx, wy, 2, nowMs);
+    this.spawnSkillEffect(wx, wy, EFFECT_HEAL, nowMs);
     this.spawnTextPop(wx, wy, 'LOOT!', '#ffdf66', nowMs);
   }
 
@@ -162,18 +183,39 @@ export class CombatVfxLayer {
     targetDied: boolean,
     nowMs = performance.now(),
   ): void {
-    if (Math.hypot(dstX - srcX, dstY - srcY) > 1.8 && !isHeal) {
-      const color = skillId === 1 ? '#ff8240' : skillId === 7 ? '#ffe05c' : skillId >= 10 ? '#b868ff' : '#6ef0ff';
+    if (Math.hypot(dstX - srcX, dstY - srcY) > 1.8 && !isHeal && !(skillId >= 7 && skillId <= 9)) {
+      const color = skillId === 1 || skillId === 3 || skillId === 4
+        ? '#ff8240'
+        : skillId >= 10
+          ? '#be72ff'
+          : '#6ef0ff';
       this.spawnProjectile(srcX, srcY, dstX, dstY, color, nowMs);
     }
+
     if (isHeal || skillId === 2) {
-      this.spawnSkillEffect(dstX, dstY, 2, nowMs);
+      this.spawnSkillEffect(dstX, dstY, EFFECT_HEAL, nowMs);
       this.spawnSkillBanner(srcX, srcY, 2, nowMs);
-    } else if (skillId === 1 || skillId === 3) {
-      this.spawnSkillEffect(dstX, dstY, skillId, nowMs);
+    } else if (skillId === 1 || skillId === 4) {
+      this.spawnSkillEffect(dstX, dstY, EFFECT_FIRE_BURST, nowMs);
+      this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
+    } else if (skillId === 3) {
+      this.spawnSkillEffect(dstX, dstY, EFFECT_NOVA_FIRE, nowMs);
+      this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
+    } else if (skillId === 5 || skillId === 6) {
+      this.spawnSkillEffect(dstX, dstY, EFFECT_FROST, nowMs);
+      this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
+    } else if (skillId >= 7 && skillId <= 9) {
+      this.spawnSkillEffect(dstX, dstY, EFFECT_LIGHTNING, nowMs, srcX, srcY);
+      this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
+    } else if (skillId >= 10 && skillId <= 12) {
+      this.spawnSkillEffect(dstX, dstY, EFFECT_VOID_NOVA, nowMs);
       this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
     } else {
       this.spawnSkillEffect(dstX, dstY, EFFECT_MONSTER_SLASH, nowMs);
+    }
+
+    if (!isHeal && hpDelta !== 0) {
+      this.spawnSkillEffect(dstX, dstY, isCrit ? EFFECT_CRIT_SPARKS : EFFECT_HIT_SPARKS, nowMs);
     }
     if (hpDelta !== 0) {
       this.spawnDamagePop(dstX, dstY, isHeal ? Math.abs(hpDelta) : hpDelta, nowMs, isCrit);
@@ -224,8 +266,8 @@ export class CombatVfxLayer {
 
   spawnSkillBanner(wx: number, wy: number, skillId: number, nowMs: number): void {
     const spell = getSpellById(skillId);
-    const label = spell ? `${spell.name} !!` : skillId === 2 ? 'First Aid !!' : skillId === 3 ? 'Magnum Break !!' : 'Soul Bolt !!';
-    const color = skillId === 2 ? '#80ffaa' : skillId === 3 ? '#ff9f5e' : '#8ed6ff';
+    const label = spell ? `${spell.name} !!` : skillId === 2 ? 'Nano Mend !!' : skillId === 3 ? 'Nova Burst !!' : 'Star Bolt !!';
+    const color = skillId === 2 ? '#80ffaa' : skillId === 3 || skillId === 1 ? '#ff9f5e' : skillId >= 10 ? '#d8a6ff' : '#8ed6ff';
     for (let i = 0; i < MAX_BANNERS; i++) {
       const slot = this.banners[i];
       if (slot && !slot.active) {
@@ -241,16 +283,29 @@ export class CombatVfxLayer {
     }
   }
 
-  spawnSkillEffect(wx: number, wy: number, kind: number, nowMs: number): void {
+  spawnSkillEffect(wx: number, wy: number, kind: number, nowMs: number, srcX = wx, srcY = wy): void {
     for (let i = 0; i < MAX_EFFECTS; i++) {
       const slot = this.effects[i];
       if (slot && !slot.active) {
         slot.active = true;
         slot.wx = wx;
         slot.wy = wy;
+        slot.srcX = srcX;
+        slot.srcY = srcY;
         slot.kind = kind;
         slot.startedAtMs = nowMs;
-        slot.durationMs = kind === 3 ? 650 : kind === 1 ? 620 : kind === EFFECT_JELLY_POP ? 580 : 480;
+        slot.durationMs =
+          kind === EFFECT_NOVA_FIRE || kind === EFFECT_VOID_NOVA
+            ? 650
+            : kind === EFFECT_FROST || kind === EFFECT_JELLY_POP
+              ? 540
+              : kind === EFFECT_LIGHTNING
+                ? 360
+                : kind === EFFECT_DUST_PUFF
+                  ? 420
+                  : kind === EFFECT_HIT_SPARKS || kind === EFFECT_CRIT_SPARKS
+                    ? 300
+                    : 440;
         break;
       }
     }
@@ -266,6 +321,9 @@ export class CombatVfxLayer {
     if (this.hoverTx >= 0 && this.hoverTy >= 0) {
       this.drawTileDiamond(ctx, proj, this.hoverTx, this.hoverTy, 'rgba(66, 224, 255, 0.2)', '#4ae8ff');
     }
+    if (store && store.selectedTx >= 0 && store.selectedTy >= 0 && store.selectedTargetId === 0) {
+      this.drawTileDiamond(ctx, proj, store.selectedTx, store.selectedTy, 'rgba(94, 240, 255, 0.14)', 'rgba(94, 240, 255, 0.72)');
+    }
     if (store?.telegraphs) {
       for (let i = 0; i < store.telegraphs.length; i++) {
         const tg = store.telegraphs[i]!;
@@ -273,7 +331,7 @@ export class CombatVfxLayer {
         const dp = proj.worldToScreen(tg.dstTx, tg.dstTy, 0, this.pt2);
         const progress = (nowMs - tg.startMs) / Math.max(100, tg.durationMs);
         if (progress <= 1.08) {
-          drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), progress);
+          drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), progress, nowMs);
         }
       }
     }
@@ -283,7 +341,7 @@ export class CombatVfxLayer {
       const sp = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
       const dp = proj.worldToScreen(store.aimTx ?? this.hoverTx, store.aimTy ?? this.hoverTy, 0, this.pt2);
       const r = spDef ? Math.max(1, spDef.aoeRadiusTiles) * scale : scale * 1.5;
-      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r);
+      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r, store.aimSpellId, nowMs);
     }
     if (this.ripple.active) {
       const age = nowMs - this.ripple.startedAtMs;
@@ -320,13 +378,28 @@ export class CombatVfxLayer {
     nowMs: number,
     store?: RenderStoreView,
   ): void {
+    const scale = proj.getTileScale();
+    if (store) {
+      for (let i = 0; i < MAX_CASTS; i++) {
+        const c = this.casts[i];
+        if (!c || !c.active) continue;
+        const age = nowMs - c.startedAtMs;
+        if (age >= c.durationMs) continue;
+        const ent = store.getEntityById(c.entityId);
+        if (!ent) continue;
+        const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
+        drawCastSpiralRibbons(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+      }
+    }
     for (let i = 0; i < MAX_PROJ; i++) {
       const pr = this.projectiles[i];
       if (!pr || !pr.active) continue;
       const t = (nowMs - pr.startedAtMs) / pr.durationMs;
       if (t >= 1) { pr.active = false; continue; }
+      const tTail = Math.max(0, t - 0.16);
       const p = proj.worldToScreen(pr.srcX + (pr.dstX - pr.srcX) * t, pr.srcY + (pr.dstY - pr.srcY) * t, 0.7, this.pt);
-      drawProjectileBolt(ctx, p.x, p.y, pr.color, 5.5);
+      const pTail = proj.worldToScreen(pr.srcX + (pr.dstX - pr.srcX) * tTail, pr.srcY + (pr.dstY - pr.srcY) * tTail, 0.7, this.pt2);
+      drawProjectileBolt(ctx, p.x, p.y, pTail.x, pTail.y, pr.color, 5.2);
     }
     if (store) {
       renderCastBars(ctx, proj, store, this.casts, this.pt, nowMs);
@@ -356,10 +429,18 @@ export class CombatVfxLayer {
       if (age >= fx.durationMs) { fx.active = false; continue; }
       const t = age / fx.durationMs;
       const p = proj.worldToScreen(fx.wx, fx.wy, 0, this.pt);
-      if (fx.kind === 1) drawSoulBoltEffect(ctx, p.x, p.y, scale, t);
-      else if (fx.kind === 2) drawFirstAidEffect(ctx, p.x, p.y, scale, t);
-      else if (fx.kind === 3) drawMagnumBreakEffect(ctx, p.x, p.y, scale, t);
+      if (fx.kind === EFFECT_FIRE_BURST) drawSoulBoltEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_HEAL) drawFirstAidEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_NOVA_FIRE) drawMagnumBreakEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_FROST) drawFrostShardsEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_LIGHTNING) {
+        const sp = proj.worldToScreen(fx.srcX, fx.srcY, 0, this.pt2);
+        drawLightningArcEffect(ctx, sp.x, sp.y, p.x, p.y, scale, t);
+      } else if (fx.kind === EFFECT_VOID_NOVA) drawVoidNovaEffect(ctx, p.x, p.y, scale, t);
       else if (fx.kind === EFFECT_MONSTER_SLASH) drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_HIT_SPARKS) drawHitSparksEffect(ctx, p.x, p.y, scale, t, false);
+      else if (fx.kind === EFFECT_CRIT_SPARKS) drawHitSparksEffect(ctx, p.x, p.y, scale, t, true);
+      else if (fx.kind === EFFECT_DUST_PUFF) drawDustPuffEffect(ctx, p.x, p.y, scale, t);
       else drawJellyPopEffect(ctx, p.x, p.y, scale, t);
     }
   }

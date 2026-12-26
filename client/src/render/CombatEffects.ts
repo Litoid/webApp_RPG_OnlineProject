@@ -1,7 +1,29 @@
 // made by alienGraphs | client/src/render/CombatEffects.ts
 import { TELEGRAPH_COLOR, TELEGRAPH_SHAPE } from '@rpg/shared';
 
-// ===== CASTING MAGIC CIRCLE (7-POINT STAR) =====
+export interface ElementPalette {
+  readonly main: string;
+  readonly core: string;
+  readonly rgb: string;
+}
+
+export function getElementPalette(skillId: number): ElementPalette {
+  if (skillId === 1 || skillId === 3 || skillId === 4) {
+    return { main: '#ff8a3d', core: '#fff1c2', rgb: '255, 118, 42' };
+  }
+  if (skillId === 2 || skillId === 5 || skillId === 6) {
+    return { main: '#58e2ff', core: '#e6fbff', rgb: '72, 210, 255' };
+  }
+  if (skillId >= 7 && skillId <= 9) {
+    return { main: '#ffe159', core: '#fffbe0', rgb: '255, 224, 72' };
+  }
+  if (skillId >= 10 && skillId <= 12) {
+    return { main: '#be72ff', core: '#f3e5ff', rgb: '178, 86, 255' };
+  }
+  return { main: '#5ee8ff', core: '#dcf8ff', rgb: '94, 232, 255' };
+}
+
+// ===== CLOCKWISE-ROTATING ARCANE/SCI-FI MAGIC RUNE CIRCLE =====
 export function drawMagicCircle(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -10,31 +32,134 @@ export function drawMagicCircle(
   skillId: number,
   progress: number,
   nowMs: number,
+  radiusMult = 1,
 ): void {
-  const spin = nowMs * 0.0045;
-  const radius = scale * (0.76 + Math.min(1, progress) * 0.14);
-  const outer = skillId === 2 ? 'rgba(98, 255, 168, 0.92)' : skillId === 3 ? 'rgba(255, 168, 72, 0.92)' : 'rgba(94, 232, 255, 0.92)';
-  const inner = 'rgba(220, 248, 255, 0.78)';
+  const p = Math.max(0, Math.min(1, progress));
+  const pal = getElementPalette(skillId);
+  const r = scale * (0.82 + p * 0.16) * radiusMult;
+  const cwFast = nowMs * 0.0028;
+  const cwSlow = nowMs * 0.0012;
+  const ccw = -nowMs * 0.0018;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(1, 0.56);
-  ctx.rotate(spin);
 
-  ctx.strokeStyle = outer;
+  ctx.fillStyle = `rgba(${pal.rgb}, ${0.09 + p * 0.14})`;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+
+  ctx.save();
+  ctx.rotate(cwFast);
+  ctx.strokeStyle = `rgba(${pal.rgb}, 0.92)`;
   ctx.lineWidth = 2.4;
-  ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
 
-  ctx.strokeStyle = inner;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  for (let i = 0; i <= 7; i++) {
-    const a = ((i * 3) % 7) * ((Math.PI * 2) / 7);
-    const px = Math.cos(a) * radius * 0.9;
-    const py = Math.sin(a) * radius * 0.9;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI) / 6;
+    const inner = i % 3 === 0 ? r * 0.78 : r * 0.88;
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
   ctx.stroke();
+
+  ctx.strokeStyle = pal.core;
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 + Math.PI / 8;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.82, -2.5); ctx.lineTo(r * 0.82, 2.5);
+    ctx.moveTo(r * 0.77, 0); ctx.lineTo(r * 0.87, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.rotate(ccw);
+  ctx.setLineDash([7, 5]);
+  ctx.strokeStyle = `rgba(${pal.rgb}, 0.68)`;
+  ctx.lineWidth = 1.7;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  ctx.save();
+  ctx.rotate(cwSlow);
+  ctx.strokeStyle = pal.core;
+  ctx.lineWidth = 1.4;
+  for (let tri = 0; tri < 2; tri++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 3; i++) {
+      const a = tri * (Math.PI / 3) + (i * Math.PI * 2) / 3;
+      const px = Math.cos(a) * r * 0.68;
+      const py = Math.sin(a) * r * 0.68;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = `rgba(${pal.rgb}, 0.95)`;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * (0.22 + p * 0.44), -Math.PI * 0.5, -Math.PI * 0.5 + p * Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+// ===== RISING SPIRAL CAST ENERGY RIBBONS =====
+export function drawCastSpiralRibbons(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  skillId: number,
+  progress: number,
+  nowMs: number,
+): void {
+  const pal = getElementPalette(skillId);
+  const ribbons = 3;
+  const segs = 12;
+  const baseRadius = scale * 0.48;
+  const height = scale * 1.48;
+  const phase = nowMs * 0.0062;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.globalCompositeOperation = 'lighter';
+
+  for (let r = 0; r < ribbons; r++) {
+    const offset = (r * Math.PI * 2) / ribbons;
+    const baseShift = (nowMs * 0.0014 + r * 0.33) % 1;
+    ctx.strokeStyle = `rgba(${pal.rgb}, ${0.34 + progress * 0.26})`;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let s = 0; s <= segs; s++) {
+      const f = s / segs;
+      const rise = f * 0.85 + baseShift * 0.15;
+      const ang = offset + phase + rise * Math.PI * 3.2;
+      const rad = baseRadius * (1.05 - rise * 0.42);
+      const px = x + Math.cos(ang) * rad;
+      const py = y - rise * height + Math.sin(ang) * rad * 0.28;
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = pal.core;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    const headRise = (nowMs * 0.0018 + r * 0.33) % 1;
+    const hAng = offset + phase + headRise * Math.PI * 3.2;
+    const hRad = baseRadius * (1.05 - headRise * 0.42);
+    ctx.fillStyle = pal.core;
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(hAng) * hRad, y - headRise * height + Math.sin(hAng) * hRad * 0.28, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -57,9 +182,15 @@ export function drawTelegraphShape(
   dy: number,
   radiusPx: number,
   progress: number,
+  nowMs = 0,
 ): void {
   const rgb = getTelegraphRgb(color);
   const p = Math.max(0, Math.min(1, progress));
+  if (shape === TELEGRAPH_SHAPE.CIRCLE && nowMs > 0) {
+    const skillMap = color === TELEGRAPH_COLOR.FIRE ? 1 : color === TELEGRAPH_COLOR.ICE ? 5 : color === TELEGRAPH_COLOR.LIGHTNING ? 7 : 10;
+    drawMagicCircle(ctx, dx, dy, Math.max(24, radiusPx), skillMap, p, nowMs, 1.0);
+    return;
+  }
   ctx.save();
   if (shape === TELEGRAPH_SHAPE.LINE) {
     ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
@@ -78,8 +209,6 @@ export function drawTelegraphShape(
   } else {
     ctx.fillStyle = `rgba(${rgb}, 0.2)`;
     ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx, radiusPx * 0.56, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = `rgba(${rgb}, 0.38)`;
-    ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx * p, radiusPx * 0.56 * p, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx, radiusPx * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
@@ -95,7 +224,13 @@ export function drawAimMarker(
   dy: number,
   shape: number,
   radiusPx: number,
+  skillId = 1,
+  nowMs = 0,
 ): void {
+  if (shape !== TELEGRAPH_SHAPE.LINE && shape !== TELEGRAPH_SHAPE.CONE) {
+    drawMagicCircle(ctx, dx, dy, Math.max(24, radiusPx), skillId, 0.55, nowMs || performance.now(), 1.0);
+    return;
+  }
   ctx.save();
   ctx.setLineDash([5, 4]);
   ctx.strokeStyle = 'rgba(94, 240, 255, 0.92)';
@@ -103,12 +238,10 @@ export function drawAimMarker(
   ctx.lineWidth = 2;
   if (shape === TELEGRAPH_SHAPE.LINE) {
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(dx, dy); ctx.stroke();
-  } else if (shape === TELEGRAPH_SHAPE.CONE) {
+  } else {
     const ang = Math.atan2(dy - sy, dx - sx);
     const len = Math.max(radiusPx * 1.6, Math.hypot(dx - sx, dy - sy));
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.arc(sx, sy, len, ang - 0.42, ang + 0.42); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else {
-    ctx.beginPath(); ctx.ellipse(dx, dy, radiusPx, radiusPx * 0.56, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
   ctx.restore();
 }
@@ -143,24 +276,113 @@ export function drawCritStarburst(ctx: CanvasRenderingContext2D, x: number, y: n
 
 // ===== ELEMENTAL SKILL & IMPACT VFX =====
 export function drawSoulBoltEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
-  for (let i = 0; i < 3; i++) {
-    const lt = Math.max(0, Math.min(1, (t - i * 0.14) / 0.65));
+  const a = 1 - t;
+  const r = scale * (0.28 + t * 1.15);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = `rgba(255, 118, 42, ${0.42 * a})`;
+  ctx.beginPath(); ctx.arc(x, y - scale * 0.35, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(255, 232, 130, ${a})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y - scale * 0.35, r * 0.72, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+export function drawFrostShardsEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
+  ctx.save();
+  for (let i = 0; i < 5; i++) {
+    const lt = Math.max(0, Math.min(1, (t - i * 0.08) / 0.68));
     if (lt <= 0) continue;
-    const ox = (i - 1) * scale * 0.28;
-    const hy = y - scale * 0.25 - scale * 2.4 * (1 - lt);
+    const ang = -Math.PI * 0.85 + i * 0.42;
+    const dist = scale * (0.15 + lt * 1.1);
+    const sx = x + Math.cos(ang) * dist;
+    const sy = y - scale * 0.35 + Math.sin(ang) * dist * 0.6;
+    const a = lt > 0.6 ? (1 - lt) / 0.4 : 1;
     ctx.save();
-    ctx.strokeStyle = `rgba(92, 206, 255, ${1 - Math.max(0, (lt - 0.65) / 0.35)})`;
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(x + ox + scale * 0.32, hy - scale * 0.72); ctx.lineTo(x + ox, hy); ctx.stroke();
+    ctx.translate(sx, sy);
+    ctx.rotate(ang + Math.PI * 0.5);
+    ctx.fillStyle = `rgba(155, 238, 255, ${0.88 * a})`;
+    ctx.strokeStyle = `rgba(26, 111, 168, ${a})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -10); ctx.lineTo(4.5, 0); ctx.lineTo(0, 8); ctx.lineTo(-4.5, 0); ctx.closePath();
+    ctx.fill(); ctx.stroke();
     ctx.restore();
   }
+  ctx.restore();
+}
+
+export function drawLightningArcEffect(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  dx: number,
+  dy: number,
+  scale: number,
+  t: number,
+): void {
+  const a = 1 - t;
+  const segs = 7;
+  const vx = dx - sx;
+  const vy = dy - sy;
+  const len = Math.max(1, Math.hypot(vx, vy));
+  const nx = -vy / len;
+  const ny = vx / len;
+  const jitter = scale * 0.24 * (1 - t * 0.5);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const buildPath = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - scale * 0.4);
+    for (let i = 1; i < segs; i++) {
+      const f = i / segs;
+      const off = Math.sin(i * 19.3 + t * 28) * jitter;
+      ctx.lineTo(sx + vx * f + nx * off, sy - scale * 0.4 + vy * f + ny * off);
+    }
+    ctx.lineTo(dx, dy - scale * 0.35);
+  };
+  buildPath();
+  ctx.strokeStyle = `rgba(120, 210, 255, ${0.55 * a})`;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  buildPath();
+  ctx.strokeStyle = `rgba(255, 251, 224, ${0.95 * a})`;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawVoidNovaEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
+  const a = 1 - t;
+  const r = scale * (0.3 + t * 2.1);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, 0.56);
+  ctx.fillStyle = `rgba(26, 8, 42, ${0.58 * a})`;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(190, 114, 255, ${0.95 * a})`;
+  ctx.lineWidth = 3.2;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = `rgba(243, 229, 255, ${0.75 * a})`;
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4 + t * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(ang) * r * 0.45, Math.sin(ang) * r * 0.45);
+    ctx.lineTo(Math.cos(ang) * r * 1.05, Math.sin(ang) * r * 1.05);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function drawFirstAidEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
   const a = 1 - t;
   ctx.save();
   ctx.strokeStyle = `rgba(128, 255, 178, ${a})`;
-  ctx.lineWidth = 2.4;
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.ellipse(x, y - t * scale * 0.9, scale * (0.35 + t * 0.55), scale * (0.2 + t * 0.3), 0, 0, Math.PI * 2);
   ctx.stroke();
@@ -181,11 +403,35 @@ export function drawMagnumBreakEffect(ctx: CanvasRenderingContext2D, x: number, 
 
 export function drawMonsterSlashEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
   const a = 1 - t;
-  const r = scale * (0.35 + t * 0.35);
+  const r = scale * (0.42 + t * 0.28);
   ctx.save();
-  ctx.strokeStyle = `rgba(255, 240, 220, ${a})`;
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(x - r, y - scale * 0.55 + t * 10); ctx.lineTo(x + r, y - scale * 0.15 + t * 10); ctx.stroke();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = `rgba(255, 210, 138, ${0.75 * a})`;
+  ctx.lineWidth = Math.max(1.5, 5.5 * a);
+  ctx.beginPath();
+  ctx.arc(x, y - scale * 0.42, r, -2.2 + t * 0.4, -0.3 + t * 0.5);
+  ctx.stroke();
+  ctx.strokeStyle = `rgba(255, 250, 235, ${a})`;
+  ctx.lineWidth = Math.max(1, 2 * a);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawHitSparksEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number, isCrit: boolean): void {
+  const a = 1 - t;
+  const count = isCrit ? 9 : 5;
+  ctx.save();
+  ctx.strokeStyle = isCrit ? `rgba(255, 234, 102, ${a})` : `rgba(220, 248, 255, ${a})`;
+  ctx.lineWidth = Math.max(1, (isCrit ? 2.8 : 2) * a);
+  for (let i = 0; i < count; i++) {
+    const ang = (i * Math.PI * 2) / count + 0.3;
+    const r0 = scale * (0.12 + t * 0.22);
+    const r1 = scale * (0.28 + t * (isCrit ? 0.72 : 0.48));
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * r0, y - scale * 0.4 + Math.sin(ang) * r0 * 0.7);
+    ctx.lineTo(x + Math.cos(ang) * r1, y - scale * 0.4 + Math.sin(ang) * r1 * 0.7);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -203,19 +449,37 @@ export function drawJellyPopEffect(ctx: CanvasRenderingContext2D, x: number, y: 
   ctx.restore();
 }
 
+export function drawDustPuffEffect(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, t: number): void {
+  const a = (1 - t) * 0.72;
+  ctx.save();
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + 0.4;
+    const dist = scale * (0.08 + t * 0.42);
+    const r = Math.max(2, (3.5 + t * 7) * (1 - t * 0.35));
+    ctx.fillStyle = `rgba(216, 224, 244, ${a})`;
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(ang) * dist, y - t * 10 + Math.sin(ang) * dist * 0.45, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function drawProjectileBolt(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
+  tailX: number,
+  tailY: number,
   color: string,
   radius: number,
 ): void {
   ctx.save();
-  ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 10;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = radius * 1.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(x, y); ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(x, y, radius * 0.75, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
