@@ -157,35 +157,8 @@
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) {
   .spark-joystick { display: none !important; }
 }
+.spark-cls-ok { font-size: 10px; font-weight: 800; color: #7ef7b4; margin: 2px 0; }
+.spark-cls-deny { font-size: 10px; font-weight: 800; color: #ff7b91; margin: 2px 0; }
+.spark-settings-diff { display: flex; flex-direction: column; gap: 4px; }
+.spark-diff-hint { font-size: 9px; color: #9fb0e0; font-weight: 700; }
 
-/* ===== RESPONSIVE MOBILE (390x844 & LANDSCAPE) ===== */
-@media (max-width: 720px) {
-  .spark-top-left { max-width: calc(100vw - 134px); }
-  .spark-stats-grid { grid-template-columns: 1fr; }
-  .spark-radar-canvas { width: 168px; height: 168px; }
-  .spark-compare-wrap { grid-template-columns: 1fr; }
-  .spark-vitals-col { min-width: 120px; max-width: 176px; }
-  .spark-portrait-wrap { width: 56px; height: 56px; }
-  .spark-xp-svg { width: 56px; height: 56px; }
-  .spark-quest-box { width: 184px; }
-  .ro-minimap-win { width: 112px; }
-  .ro-minimap-canvas { width: 102px; height: 102px; }
-  .spark-hotbar { gap: 5px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); }
-  .spark-hb-slot { width: 46px; height: 46px; }
-  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 44px; height: 44px; }
-  .spark-joystick { left: 10px; bottom: max(68px, calc(env(safe-area-inset-bottom) + 62px)); width: 82px; height: 82px; }
-  .ro-log-win {
-    left: 102px; right: 10px; width: auto; max-width: none;
-    bottom: max(68px, calc(env(safe-area-inset-bottom) + 62px));
-  }
-  .ro-log-body { height: 42px; }
-}
-@media (orientation: landscape) and (max-height: 500px) {
-  .spark-win { max-height: calc(100dvh - 12px); }
-  .spark-quest-box { display: none; }
-  .ro-minimap-win { width: 104px; }
-  .ro-minimap-canvas { width: 94px; height: 94px; }
-  .spark-joystick { left: 10px; bottom: 12px; width: 76px; height: 76px; }
-  .ro-log-win { left: 96px; width: 220px; bottom: 10px; }
-  .ro-log-body { height: 28px; }
-}

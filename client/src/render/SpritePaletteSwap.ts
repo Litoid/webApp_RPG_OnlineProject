@@ -82,6 +82,31 @@ function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] 
   return [r, g, b];
 }
 
+// ===== PIXEL CLASSIFICATION =====
+function isSkinPixel(r: number, g: number, b: number): boolean {
+  const isPeachSkin =
+    r >= 195 &&
+    g >= 140 &&
+    b >= 105 &&
+    r > g &&
+    g > b &&
+    r - b <= 95 &&
+    g - b <= 58;
+  const isPaleHighlight = r >= 232 && g >= 196 && b >= 165;
+  return isPeachSkin || isPaleHighlight;
+}
+
+function isHairPixel(r: number, g: number, b: number, hue: number, sat: number, light: number): boolean {
+  return (
+    hue >= 16 &&
+    hue <= 66 &&
+    sat >= 0.26 &&
+    light >= 0.2 &&
+    light <= 0.9 &&
+    r - b >= 40
+  );
+}
+
 // ===== PALETTE SWAP CACHE =====
 export class SpritePaletteSwapCache {
   private readonly cache = new Map<number, HTMLCanvasElement[]>();
@@ -96,12 +121,14 @@ export class SpritePaletteSwapCache {
     hairStyle: number,
     hairColor: number,
     outfitPalette: number,
+    gender = 0,
   ): HTMLCanvasElement[] {
     const cId = classId === CHAR_CLASS.MAGICK_ARCHER ? 2 : 1;
+    const gBit = gender ? 1 : 0;
     const hStyle = hairStyle & 0x03;
     const hColor = Math.max(0, Math.min(HAIR_COLOR_SPECS.length - 1, hairColor));
     const oPalette = Math.max(0, Math.min(OUTFIT_PALETTE_SPECS.length - 1, outfitPalette));
-    const key = (cId << 8) | (oPalette << 5) | (hStyle << 3) | hColor;
+    const key = (gBit << 10) | (cId << 8) | (oPalette << 5) | (hStyle << 3) | hColor;
 
     const cached = this.cache.get(key);
     if (cached) {
@@ -116,6 +143,9 @@ export class SpritePaletteSwapCache {
 
     const w = baseImage.width || 512;
     const h = baseImage.height || 256;
+    const frameH = Math.max(1, h / 2);
+    const hairMaxY = Math.round(frameH * 0.62);
+
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
@@ -139,31 +169,66 @@ export class SpritePaletteSwapCache {
       const r = data[i] ?? 0;
       const g = data[i + 1] ?? 0;
       const b = data[i + 2] ?? 0;
+
+      // Never recolor anime peach skin or pale highlight skin
+      if (isSkinPixel(r, g, b)) continue;
+
+      const localY = Math.floor(i / 4 / w) % frameH;
       const [hue, sat, light] = rgbToHsl(r, g, b);
 
-      // Hair band: golden blonde hair, skip darker leather boots/belts
-      if (hColor !== 0 && hue >= 28 && hue <= 62 && sat > 0.3 && light > 0.38) {
-        const [nr, ng, nb] = hslToRgb(
-          hue + hairSpec.hueDeg,
-          sat * hairSpec.satMul,
-          light * hairSpec.lightMul,
-        );
+      // 100% full hair capture in upper head/hair region
+      if (hColor !== 0 && localY < hairMaxY && isHairPixel(r, g, b, hue, sat, light)) {
+        let nextHue = hue + hairSpec.hueDeg;
+        let nextSat = sat * hairSpec.satMul;
+        let nextLight = light * hairSpec.lightMul;
+
+        if (hColor === 5) {
+          // Silver Moon: crisp cool silver-white
+          nextHue = 215;
+          nextSat = Math.min(0.14, sat * 0.25);
+          nextLight = Math.min(0.94, light * 1.18 + 0.12);
+        } else if (hColor === 6) {
+          // Obsidian Jet: deep natural charcoal-black with sheen
+          nextHue = 228;
+          nextSat = Math.min(0.16, sat * 0.18);
+          nextLight = Math.max(0.08, Math.min(0.42, light * 0.42));
+        }
+
+        const [nr, ng, nb] = hslToRgb(nextHue, nextSat, nextLight);
         data[i] = nr;
         data[i + 1] = ng;
         data[i + 2] = nb;
         continue;
       }
 
-      // Outfit band: cobalt tunic (Fighter) or emerald-teal cloak (Archer)
+      // Rich outfit palette recolor across all 8 palettes
       if (oPalette !== 0) {
-        const inFighterOutfit = !isArcher && hue >= 195 && hue <= 250 && sat > 0.25;
-        const inArcherOutfit = isArcher && hue >= 130 && hue <= 192 && sat > 0.22;
+        const inFighterOutfit = !isArcher && hue >= 190 && hue <= 255 && sat > 0.22;
+        const inArcherOutfit = isArcher && hue >= 125 && hue <= 195 && sat > 0.2;
         if (inFighterOutfit || inArcherOutfit) {
-          const [nr, ng, nb] = hslToRgb(
-            hue + outfitSpec.hueDeg,
-            sat * outfitSpec.satMul,
-            light,
-          );
+          let nextHue = hue + outfitSpec.hueDeg;
+          let nextSat = sat * outfitSpec.satMul;
+          let nextLight = light;
+
+          if (oPalette === 5) {
+            // Obsidian Gold: deep charcoal armor/tunic with subtle gold trim on bright edges
+            if (light > 0.62) {
+              nextHue = 44;
+              nextSat = 0.85;
+              nextLight = 0.62;
+            } else {
+              nextHue = 226;
+              nextSat = 0.16;
+              nextLight = Math.max(0.1, light * 0.52);
+            }
+          } else if (oPalette === 6) {
+            // Pearl Paladin: crisp bright ivory-silver
+            nextHue = 218;
+            nextSat = 0.14;
+            nextLight = Math.min(0.95, light * 1.24 + 0.16);
+          }
+
+          const [nr, ng, nb] = hslToRgb(nextHue, nextSat, nextLight);
           data[i] = nr;
           data[i + 1] = ng;
           data[i + 2] = nb;

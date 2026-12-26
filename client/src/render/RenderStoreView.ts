@@ -23,6 +23,14 @@ export interface RenderSocialBubble {
   emoteUntilMs?: number;
 }
 
+export interface RenderDashTrailPoint {
+  wx: number;
+  wy: number;
+  startedAtMs: number;
+  durationMs?: number;
+  mirrorX?: boolean;
+}
+
 // ===== STRUCTURAL STORE VIEW =====
 export type RenderStoreView = WorldStateStore & {
   readonly currentMapId?: number;
@@ -39,14 +47,20 @@ export type RenderStoreView = WorldStateStore & {
   readonly openedChests?: Set<number>;
   readonly activeCastSpellName?: string;
   readonly charClass?: number;
+  readonly gender?: number;
   readonly hairStyle?: number;
   readonly hairColor?: number;
   readonly outfitPalette?: number;
   readonly unlockedDoorsMask?: number;
   readonly difficulty?: number;
   readonly partyMembers?: readonly { readonly entityId: number }[];
+  readonly autoAttackTargetId?: number;
+  readonly duelOpponentId?: number;
+  readonly skillAimDragActive?: boolean;
+  readonly dashTrail?: readonly RenderDashTrailPoint[];
 };
 
+// ===== STORE ACCESSORS =====
 export function getStoreMapId(store: RenderStoreView): number {
   return typeof store.currentMapId === 'number' ? store.currentMapId : 0;
 }

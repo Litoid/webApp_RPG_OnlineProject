@@ -241,3 +241,74 @@ html, body {
   font-size: 12px; font-weight: 800; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65);
   animation: spark-toast-in 0.2s cubic-bezier(0.34, 1.56, 0.64, 1); white-space: nowrap;
 }
+
+/* ===== CONSOLIDATED MOBILE PORTRAIT & LANDSCAPE OVERRIDES (ALWAYS LAST) ===== */
+@media (max-width: 720px) {
+  .spark-tl { max-width: calc(100vw - 122px); gap: 4px; }
+  .spark-hero-row { gap: 6px; }
+  .spark-portrait-wrap, .spark-xp-svg { width: 52px; height: 52px; }
+  .spark-portrait-inner { inset: 4px; }
+  .spark-vitals-col { min-width: 0; flex: 1; max-width: 196px; gap: 3px; padding-top: 0; }
+  .spark-hero-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spark-bar { height: 13px; }
+  .spark-bar-text { font-size: 9px; }
+  .spark-toggle-row { gap: 4px; flex-wrap: wrap; }
+  .spark-round-btn { width: 28px; height: 28px; font-size: 12px; }
+  .spark-quest-box { width: 176px; }
+  .spark-quest-hdr { padding: 3px 7px; font-size: 10px; }
+  .spark-quest-body { padding: 4px 7px 5px; }
+  .ro-minimap-win { width: 100px; }
+  .ro-minimap-hdr { padding: 3px 5px; }
+  .ro-minimap-title { font-size: 9px; }
+  .ro-zoom-btn { width: 15px; height: 15px; font-size: 10px; }
+  .ro-minimap-canvas { width: 90px; height: 90px; margin: 3px; }
+  .ro-minimap-coords { padding: 0 5px 3px; font-size: 8px; }
+  .spark-hotbar { gap: 4px; right: max(6px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); }
+  .spark-hb-slot { width: 42px; height: 42px; }
+  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 38px; height: 38px; }
+  .spark-joystick { left: max(8px, env(safe-area-inset-left)); bottom: max(64px, calc(env(safe-area-inset-bottom) + 58px)); width: 80px; height: 80px; }
+  .ro-log-win {
+    top: max(8px, env(safe-area-inset-top)); bottom: auto; left: 50%; transform: translateX(-50%);
+    width: auto; max-width: 152px; border-radius: 999px;
+  }
+  .ro-log-body {
+    position: fixed; bottom: max(62px, calc(env(safe-area-inset-bottom) + 56px));
+    left: 50%; transform: translateX(-50%); width: min(290px, calc(100vw - 24px));
+    height: 92px; border-radius: 10px; background: rgba(11, 13, 30, 0.96);
+    border: 1px solid rgba(121, 184, 255, 0.45);
+  }
+  .spark-stats-grid, .spark-compare-wrap { grid-template-columns: 1fr; }
+  .spark-radar-canvas { width: 164px; height: 164px; }
+  .p4-char-body { grid-template-columns: 1fr; gap: 8px; }
+  .p4-preview-col { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+  .p4-preview-canvas { width: 88px; height: 88px; }
+  .p4-party-box { top: max(154px, calc(env(safe-area-inset-top) + 148px)); width: 156px; }
+  .p4-dungeon-hud { top: max(124px, calc(env(safe-area-inset-top) + 120px)); left: auto; right: 6px; transform: none; align-items: flex-end; }
+  .p4-vault-chip { font-size: 9px; padding: 3px 7px; }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .spark-tl { max-width: calc(100vw - 260px); }
+  .spark-portrait-wrap, .spark-xp-svg { width: 48px; height: 48px; }
+  .spark-vitals-col { min-width: 140px; max-width: 220px; gap: 2px; }
+  .spark-toggle-row { flex-wrap: nowrap; gap: 4px; }
+  .spark-round-btn { width: 28px; height: 28px; }
+  .spark-quest-box { display: none; }
+  .ro-minimap-win { width: 112px; }
+  .ro-minimap-canvas { width: 102px; height: 102px; }
+  .spark-joystick { left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: 76px; height: 76px; }
+  .spark-hotbar { right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); gap: 5px; }
+  .spark-hb-slot { width: 44px; height: 44px; }
+  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 40px; height: 40px; }
+  .ro-log-win {
+    top: max(6px, env(safe-area-inset-top)); bottom: auto; left: 50%; transform: translateX(-50%);
+    width: auto; max-width: 220px; border-radius: 999px;
+  }
+  .p4-party-box { top: max(92px, calc(env(safe-area-inset-top) + 84px)); width: 158px; }
+  .p4-dungeon-hud { top: max(30px, calc(env(safe-area-inset-top) + 26px)); left: 50%; right: auto; transform: translateX(-50%); }
+  .p4-char-win { max-height: calc(100dvh - 10px); }
+  .p4-char-body { padding: 8px 10px; max-height: calc(100dvh - 96px); overflow-y: auto; grid-template-columns: 170px 1fr; }
+  .p4-preview-canvas { width: 96px; height: 96px; }
+  .spark-win { max-height: calc(100dvh - 12px); }
+}
+

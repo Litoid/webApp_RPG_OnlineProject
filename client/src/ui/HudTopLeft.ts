@@ -12,7 +12,7 @@ import {
 export type PortraitMood = 'normal' | 'combat' | 'hurt' | 'hit' | 'levelup' | 'dead';
 
 export interface SparkArtProvider {
-  getPortraitUrl?: (mood: PortraitMood, classId?: number) => string;
+  getPortraitUrl?: (mood: PortraitMood, classId?: number, gender?: number) => string;
   getSpellIconUrl?: (spellId: number) => string;
   getItemIconUrl?: (itemId: number) => string;
 }
@@ -23,6 +23,7 @@ export interface HudTopLeftActions {
   onToggleSpellbook: () => void;
   onToggleEmotes: () => void;
   onToggleSettings: () => void;
+  onToggleFullscreen?: () => void;
   onToggleBgm?: () => void;
 }
 
@@ -44,6 +45,7 @@ export class HudTopLeft {
   private nameEl!: HTMLSpanElement;
   private classEl!: HTMLSpanElement;
   private bgmBtn!: HTMLButtonElement;
+  private fsBtn!: HTMLButtonElement;
   private sessionBadgeEl!: HTMLSpanElement;
   private hpFillEl!: HTMLDivElement;
   private hpTextEl!: HTMLSpanElement;
@@ -56,6 +58,7 @@ export class HudTopLeft {
   private questCollapsed = false;
   private lastMood: PortraitMood | '' = '';
   private lastClassId = -1;
+  private lastGender = -1;
   private playerName = 'Novice';
 
   constructor(store: WorldStateStore, actions: HudTopLeftActions) {
@@ -80,6 +83,13 @@ export class HudTopLeft {
   setBgmMuted(muted: boolean): void {
     this.bgmBtn?.classList.toggle('is-muted', muted);
     if (this.bgmBtn) this.bgmBtn.title = muted ? 'BGM Muted (Click to Enable)' : 'BGM Playing (Click to Mute)';
+  }
+
+  setFullscreenActive(active: boolean): void {
+    if (!this.fsBtn) return;
+    this.fsBtn.classList.toggle('is-active', active);
+    this.fsBtn.textContent = active ? '⤢' : '⛶';
+    this.fsBtn.title = active ? 'Exit Fullscreen' : 'Enter Fullscreen';
   }
 
   setSessionState(state: SessionStateCode): void {
@@ -108,6 +118,7 @@ export class HudTopLeft {
     }
 
     const clsId = this.store.charClass > 0 ? this.store.charClass : 1;
+    const gender = this.store.gender & 1;
     this.classEl.textContent = getClassSpec(clsId).name;
 
     const xpPct = Math.max(0, Math.min(1, this.store.selfExp / Math.max(1, this.store.selfNextExp)));
@@ -116,15 +127,16 @@ export class HudTopLeft {
     const hpPct = Math.max(0, Math.min(100, (this.store.selfHp / Math.max(1, this.store.selfMaxHp)) * 100));
     const mpPct = Math.max(0, Math.min(100, (this.store.selfSp / Math.max(1, this.store.selfMaxSp)) * 100));
     this.hpFillEl.style.width = `${hpPct}%`;
-    this.hpTextEl.textContent = `HP ${this.store.selfHp} / ${this.store.selfMaxHp}`;
+    this.hpTextEl.textContent = `HP ${this.store.selfHp}/${this.store.selfMaxHp}`;
     this.mpFillEl.style.width = `${mpPct}%`;
-    this.mpTextEl.textContent = `MP ${this.store.selfSp} / ${this.store.selfMaxSp}`;
+    this.mpTextEl.textContent = `MP ${this.store.selfSp}/${this.store.selfMaxSp}`;
 
     const mood = this.pickMood(nowMs);
-    if (mood !== this.lastMood || clsId !== this.lastClassId) {
+    if (mood !== this.lastMood || clsId !== this.lastClassId || gender !== this.lastGender) {
       this.lastMood = mood;
       this.lastClassId = clsId;
-      const url = this.art.getPortraitUrl?.(mood, clsId);
+      this.lastGender = gender;
+      const url = this.art.getPortraitUrl?.(mood, clsId, gender);
       if (url) {
         this.portraitImg.src = url;
         this.portraitImg.classList.remove('ro-hidden');
@@ -222,6 +234,14 @@ export class HudTopLeft {
 
     const toggles = document.createElement('div');
     toggles.className = 'spark-toggle-row';
+    this.fsBtn = document.createElement('button');
+    this.fsBtn.id = 'btn-toggle-fullscreen';
+    this.fsBtn.type = 'button';
+    this.fsBtn.className = 'spark-round-btn spark-btn-fs';
+    this.fsBtn.title = 'Enter Fullscreen';
+    this.fsBtn.setAttribute('aria-label', 'Toggle Fullscreen');
+    this.fsBtn.textContent = '⛶';
+    this.fsBtn.addEventListener('click', () => this.actions.onToggleFullscreen?.());
     this.bgmBtn = document.createElement('button');
     this.bgmBtn.id = 'btn-toggle-bgm';
     this.bgmBtn.type = 'button';
@@ -233,11 +253,12 @@ export class HudTopLeft {
     this.bgmBtn.style.fontWeight = '900';
     this.bgmBtn.addEventListener('click', () => this.actions.onToggleBgm?.());
     toggles.append(
-      this.makeToggleBtn('btn-toggle-inv', 'Bag (I)', 'spark-btn-bag', createBagIcon(16), this.actions.onToggleBag),
-      this.makeToggleBtn('btn-toggle-stats', 'Stats (C)', 'spark-btn-stats', createStatsIcon(16), this.actions.onToggleStats),
-      this.makeToggleBtn('btn-toggle-spells', 'Spellbook (K)', 'spark-btn-spells', createSpellbookIcon(16), this.actions.onToggleSpellbook),
-      this.makeToggleBtn('btn-toggle-emote', 'Emotes (Enter)', 'spark-btn-emote', createEmoteIcon(16), this.actions.onToggleEmotes),
-      this.makeToggleBtn('btn-toggle-settings', 'Settings (Esc)', 'spark-btn-settings', createSettingsIcon(16), this.actions.onToggleSettings),
+      this.makeToggleBtn('btn-toggle-inv', 'Bag (I)', 'spark-btn-bag', createBagIcon(15), this.actions.onToggleBag),
+      this.makeToggleBtn('btn-toggle-stats', 'Stats (C)', 'spark-btn-stats', createStatsIcon(15), this.actions.onToggleStats),
+      this.makeToggleBtn('btn-toggle-spells', 'Spellbook (K)', 'spark-btn-spells', createSpellbookIcon(15), this.actions.onToggleSpellbook),
+      this.makeToggleBtn('btn-toggle-emote', 'Emotes (Enter)', 'spark-btn-emote', createEmoteIcon(15), this.actions.onToggleEmotes),
+      this.makeToggleBtn('btn-toggle-settings', 'Settings (Esc)', 'spark-btn-settings', createSettingsIcon(15), this.actions.onToggleSettings),
+      this.fsBtn,
       this.bgmBtn,
     );
 

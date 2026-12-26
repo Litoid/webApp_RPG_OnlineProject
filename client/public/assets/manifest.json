@@ -1,6 +1,8 @@
 {
   "player_magi_fighter": "/assets/sprites/player_magi_fighter.png",
+  "player_magi_fighter_f": "/assets/sprites/player_magi_fighter_f.png",
   "player_magick_archer": "/assets/sprites/player_magick_archer.png",
+  "player_magick_archer_m": "/assets/sprites/player_magick_archer_m.png",
   "boss_void_weaver": "/assets/sprites/boss_void_weaver.png",
   "monster_crawler": "/assets/sprites/monster_crawler.png",
   "monster_gunner": "/assets/sprites/monster_gunner.png",
@@ -11,6 +13,8 @@
   "npc_kafra": "/assets/sprites/npc_kafra.png",
   "npc_stylist": "/assets/sprites/npc_stylist.png",
   "portrait_magi_fighter": "/assets/sprites/portrait_magi_fighter.png",
+  "portrait_magi_fighter_f": "/assets/sprites/portrait_magi_fighter_f.png",
   "portrait_magick_archer": "/assets/sprites/portrait_magick_archer.png",
+  "portrait_magick_archer_m": "/assets/sprites/portrait_magick_archer_m.png",
   "skill_icons": "/assets/sprites/skill_icons.png"
 }

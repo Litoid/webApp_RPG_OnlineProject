@@ -211,8 +211,16 @@ export class PlayerPool {
     if ((this.dead[slotIndex] ?? 0) === 1) {
       return;
     }
-    this.targetTx[slotIndex] = clampTile(tx);
-    this.targetTy[slotIndex] = clampTile(ty);
+    const ntx = clampTile(tx);
+    const nty = clampTile(ty);
+    const cx = this.tx[slotIndex] ?? ntx;
+    const cy = this.ty[slotIndex] ?? nty;
+    if (ntx !== cx || nty !== cy) {
+      this.facing[slotIndex] = computeFacingDirection(ntx - cx, nty - cy);
+      this.dirtyMask[slotIndex] = 1;
+    }
+    this.targetTx[slotIndex] = ntx;
+    this.targetTy[slotIndex] = nty;
   }
 
   getSkillReadyTick(slotIndex: number, skillSlotId: number): number {
@@ -227,6 +235,7 @@ export class PlayerPool {
     if (slotIndex < 0 || slotIndex >= this.capacity) {
       return;
     }
+    this.prog.mapId[slotIndex] = this.prog.saveMapId[slotIndex] ?? MAP_ID.STARHAVEN_BASE;
     this.hp[slotIndex] = this.maxHp[slotIndex] ?? BASE_PLAYER_MAX_HP;
     this.sp[slotIndex] = this.maxSp[slotIndex] ?? BASE_PLAYER_MAX_SP;
     this.tx[slotIndex] = TOWN_SPAWN_TX;
@@ -374,6 +383,7 @@ export class PlayerPool {
       this.prog.hairStyle[slotIndex] ?? 0,
       this.prog.hairColor[slotIndex] ?? 0,
       this.prog.outfitPalette[slotIndex] ?? 0,
+      this.prog.gender[slotIndex] ?? 0,
     );
     out.tx = px;
     out.ty = py;

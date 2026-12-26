@@ -1,0 +1,22 @@
+{
+  "name": "Starfields Online",
+  "short_name": "Starfields",
+  "description": "3D Isometric Ragnarok-inspired Browser RPG",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#090b1d",
+  "theme_color": "#090b1d",
+  "icons": [
+    {
+      "src": "/assets/sprites/portrait_magi_fighter.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/sprites/portrait_magick_archer.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

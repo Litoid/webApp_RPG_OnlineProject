@@ -15,11 +15,13 @@ import {
   encodeS2CProgressionSync,
   encodeS2CRenewAck,
   encodeS2CSkillResult,
+  encodeS2CSocialEvent,
   encodeS2CTelegraph,
   encodeS2CVitalsSync,
   encodeS2CWelcome,
   type S2CDungeonStatePacket,
   type S2CPartySyncPacket,
+  type S2CSocialEventPacket,
   type S2CWelcomePacket,
 } from '@rpg/shared';
 import type { PlayerPool } from '../world/PlayerPool.js';
@@ -224,6 +226,12 @@ export class PacketSender {
     const sock = this.sessions.getSocketBySlot(slotIndex);
     if (sock === null || !sock.isOpen()) return;
     sock.sendBinary(encodeS2CPartySync(pkt));
+  }
+
+  sendSocialEvent(slotIndex: number, pkt: S2CSocialEventPacket): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    sock.sendBinary(encodeS2CSocialEvent(pkt));
   }
 
   private broadcastToMap(mapId: number, packet: Uint8Array): void {

@@ -31,11 +31,13 @@ export function applyCharacterCreation(
   rawHairColor: number,
   rawOutfitPalette: number,
   rawName: string,
+  rawGender: number = 0,
 ): void {
   const classId = rawClassId === CHAR_CLASS.MAGICK_ARCHER ? CHAR_CLASS.MAGICK_ARCHER : CHAR_CLASS.MAGI_FIGHTER;
   const hairStyle = Math.max(0, Math.min(HAIR_STYLE_COUNT - 1, rawHairStyle | 0));
-  const hairColor = Math.max(0, Math.min(HAIR_COLOR_COUNT - 1, rawHairColor | 0));
-  const outfitPalette = Math.max(0, Math.min(OUTFIT_PALETTE_COUNT - 1, rawOutfitPalette | 0));
+  const hairColor = Math.max(0, Math.min(Math.min(7, HAIR_COLOR_COUNT - 1), rawHairColor | 0));
+  const outfitPalette = Math.max(0, Math.min(Math.min(7, OUTFIT_PALETTE_COUNT - 1), rawOutfitPalette | 0));
+  const gender = rawGender ? 1 : 0;
   const safeName = sanitizeCharName(rawName);
   const spec = getClassSpec(classId);
   const wasCreated = (prog.charCreated[slot] ?? 0) === 1;
@@ -45,6 +47,7 @@ export function applyCharacterCreation(
   prog.hairStyle[slot] = hairStyle;
   prog.hairColor[slot] = hairColor;
   prog.outfitPalette[slot] = outfitPalette;
+  prog.gender[slot] = gender;
   prog.charNames[slot] = safeName;
 
   const spBase = slot * SPELL_COUNT;
@@ -94,6 +97,7 @@ export function buildCharacterProfilePacket(
     created: prog.charCreated[slot] ?? 0,
     classId: prog.charClass[slot] ?? 0,
     hairStyle: prog.hairStyle[slot] ?? 0,
+    gender: prog.gender[slot] ?? 0,
     hairColor: prog.hairColor[slot] ?? 0,
     outfitPalette: prog.outfitPalette[slot] ?? 0,
     difficulty: prog.difficulty[slot] ?? 0,

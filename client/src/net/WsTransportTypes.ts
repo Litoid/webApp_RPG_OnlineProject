@@ -17,6 +17,7 @@ import {
   type S2CSkillResultPacket,
   type S2CSnapshotDeltaPacket,
   type S2CSnapshotFullPacket,
+  type S2CSocialEventPacket,
   type S2CTelegraphPacket,
   type S2CVitalsSyncPacket,
   type S2CWelcomePacket,
@@ -69,6 +70,7 @@ export interface WsTransportHandlers {
   onCharacterProfile?: (pkt: S2CCharacterProfilePacket) => void;
   onDungeonState?: (pkt: S2CDungeonStatePacket) => void;
   onPartySync?: (pkt: S2CPartySyncPacket) => void;
+  onSocialEvent?: (pkt: S2CSocialEventPacket) => void;
   onPong?: (pkt: S2CPongPacket) => void;
   onClose?: (code: number) => void;
   onStatusLog?: (msg: string) => void;

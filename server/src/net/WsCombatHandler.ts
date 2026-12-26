@@ -20,6 +20,9 @@ export class WsCombatHandler {
   private readonly combat: CombatSystem;
   private readonly sender: PacketSender;
   private readonly combatCallbacks: CombatCallbacks;
+  private readonly onRespawnTransition:
+    | ((slotIndex: number, mapId: number, tx: number, ty: number, tick: number) => void)
+    | undefined;
 
   constructor(
     players: PlayerPool,
@@ -27,12 +30,14 @@ export class WsCombatHandler {
     combat: CombatSystem,
     sender: PacketSender,
     combatCallbacks: CombatCallbacks,
+    onRespawnTransition?: (slotIndex: number, mapId: number, tx: number, ty: number, tick: number) => void,
   ) {
     this.players = players;
     this.monsters = monsters;
     this.combat = combat;
     this.sender = sender;
     this.combatCallbacks = combatCallbacks;
+    this.onRespawnTransition = onRespawnTransition;
   }
 
   handleUseSkill(
@@ -123,6 +128,15 @@ export class WsCombatHandler {
     }
     this.players.respawnPlayerAtTown(slotIndex, currentTick);
     this.monsters.clearAggroForPlayer(slotIndex);
+    if (this.onRespawnTransition !== undefined) {
+      this.onRespawnTransition(
+        slotIndex,
+        this.players.prog.mapId[slotIndex] ?? 0,
+        this.players.tx[slotIndex] ?? 64,
+        this.players.ty[slotIndex] ?? 64,
+        currentTick,
+      );
+    }
     this.sender.sendVitalsSyncForSlot(slotIndex);
     const entityId = this.players.entityId[slotIndex] ?? 0;
     const maxHp = this.players.maxHp[slotIndex] ?? 0;

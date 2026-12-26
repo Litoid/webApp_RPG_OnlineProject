@@ -87,6 +87,7 @@ export function toFirestoreFields(record: Readonly<PersistedCharacterRecord>): R
     hairStyle: { integerValue: String(Math.trunc(record.hairStyle ?? 0)) },
     hairColor: { integerValue: String(Math.trunc(record.hairColor ?? 0)) },
     outfitPalette: { integerValue: String(Math.trunc(record.outfitPalette ?? 0)) },
+    gender: { integerValue: String(Math.trunc(record.gender ?? 0)) },
     charName: { stringValue: record.charName ?? '' },
     difficulty: { integerValue: String(Math.trunc(record.difficulty ?? 0)) },
   };
@@ -129,6 +130,7 @@ export function fromFirestoreDocument(uid: string, doc: FirestoreDocument): Pers
     hairStyle: readIntField(f, 'hairStyle', 0),
     hairColor: readIntField(f, 'hairColor', 0),
     outfitPalette: readIntField(f, 'outfitPalette', 0),
+    gender: readIntField(f, 'gender', 0),
     charName: f.charName?.stringValue ?? '',
     difficulty: readIntField(f, 'difficulty', 0),
   };

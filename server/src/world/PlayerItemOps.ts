@@ -9,6 +9,7 @@ import {
   MAX_INVENTORY_SLOTS,
   MAX_SPELL_LEVEL,
   SPELLBOOK_SPELLS,
+  canClassEquipItem,
   getItemDef,
   packInventorySlot,
   unpackInventoryItemId,
@@ -76,6 +77,7 @@ export function useOrEquipPlayerItem(
     return { ok: true, inventoryChanged: true, progressionChanged: false, vitalsChanged: true, hpDelta };
   }
   if (def.equipSlot >= 0) {
+    if (!canClassEquipItem(prog.charClass[slot] ?? 0, itemId)) return NOOP;
     return equipPlayerFromBag(pool, prog, slot, invSlot, itemId, rarity, def.kind, def.equipSlot);
   }
   return NOOP;

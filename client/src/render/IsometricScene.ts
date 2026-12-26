@@ -43,6 +43,7 @@ interface PollenParticle {
   phase: number;
 }
 
+// ===== ISOMETRIC SCENE =====
 export class IsometricScene {
   readonly canvas: HTMLCanvasElement;
   readonly proj: IsoProjection;
@@ -60,6 +61,7 @@ export class IsometricScene {
   private readonly pD: ScreenPoint = { x: 0, y: 0, depth: 0 };
 
   private onTap: ((ev: SceneTapEvent) => void) | null = null;
+  private onLongPress: ((ev: SceneTapEvent) => void) | null = null;
   private onAimMove: ((tx: number, ty: number) => void) | null = null;
   private onCancelAim: (() => void) | null = null;
   private hitTestEntity: ((sx: number, sy: number) => ClientEntity | null) | null = null;
@@ -72,6 +74,7 @@ export class IsometricScene {
   private smoothFrameMs = 16.6;
   private shakeIntensity = 0;
   private shakeEndMs = 0;
+  private mapFadeStartMs = -1;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -80,9 +83,7 @@ export class IsometricScene {
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Canvas2D context unavailable');
-    }
+    if (!ctx) throw new Error('Canvas2D context unavailable');
     this.ctx = ctx;
     this.store = store;
     this.proj = new IsoProjection();
@@ -107,6 +108,9 @@ export class IsometricScene {
       onTap: (sx, sy, tile, entity) => {
         if (this.onTap) this.onTap({ sx, sy, tile, entity });
       },
+      onLongPress: (sx, sy, tile, entity) => {
+        if (this.onLongPress) this.onLongPress({ sx, sy, tile, entity });
+      },
       onAimMove: (tx, ty) => {
         if (this.onAimMove) this.onAimMove(tx, ty);
       },
@@ -114,11 +118,27 @@ export class IsometricScene {
         if (this.onCancelAim) this.onCancelAim();
       },
     });
+
+    if (typeof window !== 'undefined') {
+      const recoverResize = (): void => {
+        this.resize();
+        window.setTimeout(() => this.resize(), 120);
+      };
+      window.addEventListener('orientationchange', recoverResize);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) recoverResize();
+      });
+      document.addEventListener('fullscreenchange', recoverResize);
+    }
   }
 
   // ===== PUBLIC API =====
   setTapHandler(cb: (ev: SceneTapEvent) => void): void {
     this.onTap = cb;
+  }
+
+  setLongPressHandler(cb: (ev: SceneTapEvent) => void): void {
+    this.onLongPress = cb;
   }
 
   setAimMoveHandler(cb: (tx: number, ty: number) => void): void {
@@ -131,6 +151,14 @@ export class IsometricScene {
 
   setEntityHitTester(cb: (sx: number, sy: number) => ClientEntity | null): void {
     this.hitTestEntity = cb;
+  }
+
+  screenToTile(sx: number, sy: number): TileCoord | null {
+    return this.proj.screenToTile(sx, sy);
+  }
+
+  triggerMapFade(): void {
+    this.mapFadeStartMs = this.animTimeMs || performance.now();
   }
 
   rotateCamera(deltaRad: number): void {
@@ -168,9 +196,7 @@ export class IsometricScene {
     isHeal: boolean,
     targetDied: boolean,
   ): void {
-    if (isCrit) {
-      this.triggerShake(6, 180);
-    }
+    if (isCrit) this.triggerShake(6, 180);
     this.vfx.spawnCombatEffect(srcX, srcY, dstX, dstY, skillId, hpDelta, isCrit, isHeal, targetDied, this.animTimeMs);
   }
 
@@ -186,6 +212,9 @@ export class IsometricScene {
     this.animTimeMs = this.lastFrameMs;
     const loop = (nowMs: number): void => {
       if (!this.running) return;
+      // Schedule next frame at TOP so the loop can never die permanently
+      this.rafId = requestAnimationFrame(loop);
+
       const rawDtMs = Math.min(100, Math.max(1, nowMs - this.lastFrameMs));
       this.lastFrameMs = nowMs;
       this.smoothFrameMs = this.smoothFrameMs * 0.9 + rawDtMs * 0.1;
@@ -195,11 +224,18 @@ export class IsometricScene {
       const dtSec = (rawDtMs / 1000) * timeScale;
       this.animTimeMs += rawDtMs * timeScale;
 
-      this.store.stepInterpolation(dtSec);
-      const selfPos = getSelfWorldPos(this.store);
-      this.proj.followTarget(selfPos.x, selfPos.y, dtSec);
-      this.renderFrame(this.animTimeMs);
-      this.rafId = requestAnimationFrame(loop);
+      try {
+        this.store.stepInterpolation(dtSec);
+        const selfPos = getSelfWorldPos(this.store);
+        this.proj.followTarget(selfPos.x, selfPos.y, dtSec);
+        this.renderFrame(this.animTimeMs);
+      } catch {
+        try {
+          this.ctx.restore();
+        } catch {
+          // Ignore restore underflow on recovered frame
+        }
+      }
     };
     this.rafId = requestAnimationFrame(loop);
   }
@@ -216,6 +252,7 @@ export class IsometricScene {
     const parent = this.canvas.parentElement;
     const width = parent ? parent.clientWidth : window.innerWidth;
     const height = parent ? parent.clientHeight : window.innerHeight;
+    if (width <= 0 || height <= 0) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.max(1, Math.floor(width * dpr));
     this.canvas.height = Math.max(1, Math.floor(height * dpr));
@@ -227,6 +264,13 @@ export class IsometricScene {
 
   // ===== FRAME RENDER PIPELINE =====
   private renderFrame(nowMs: number): void {
+    // Auto-recover canvas dimensions after OAuth redirect, orientation, or fullscreen toggle
+    const cw = this.canvas.clientWidth;
+    const ch = this.canvas.clientHeight;
+    if (cw > 0 && ch > 0 && (cw !== this.proj.viewportW || ch !== this.proj.viewportH)) {
+      this.resize();
+    }
+
     const ctx = this.ctx;
     const w = this.proj.viewportW;
     const h = this.proj.viewportH;
@@ -259,6 +303,20 @@ export class IsometricScene {
     this.drawFireflies(ctx, mapId, nowMs);
     drawPlayerLanternAndVignette(ctx, this.proj, selfPos.x, selfPos.y, mapId, this.pt);
     ctx.restore();
+
+    // Silky smooth portal fade-to-black curtain (350ms out, 350ms in)
+    if (this.mapFadeStartMs >= 0) {
+      const elapsed = nowMs - this.mapFadeStartMs;
+      if (elapsed >= 700) {
+        this.mapFadeStartMs = -1;
+      } else {
+        const alpha = elapsed < 350 ? elapsed / 350 : 1 - (elapsed - 350) / 350;
+        ctx.save();
+        ctx.fillStyle = `rgba(6, 8, 18, ${Math.max(0, Math.min(1, alpha))})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    }
   }
 
   private drawVisibleTerrain(ctx: CanvasRenderingContext2D, mapId: number): void {

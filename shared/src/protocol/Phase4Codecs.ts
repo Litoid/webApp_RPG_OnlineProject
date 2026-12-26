@@ -5,13 +5,16 @@ import type {
   C2SCreateCharacterPacket,
   C2SPartyOpPacket,
   C2SSetDifficultyPacket,
+  C2SSocialOpPacket,
   PartyMemberEntry,
   S2CCharacterProfilePacket,
   S2CDungeonStatePacket,
   S2CPartySyncPacket,
+  S2CSocialEventPacket,
 } from './PacketStructs.js';
 
 const MAX_NAME_BYTES = 24;
+const MAX_SOCIAL_TEXT_BYTES = 80;
 const MAX_PARTY_MEMBERS = 4;
 const PARTY_MEMBER_HEADER_BYTES = 10;
 const textEncoder = new TextEncoder();
@@ -23,9 +26,10 @@ export function encodeC2SCreateCharacter(pkt: C2SCreateCharacterPacket): Uint8Ar
   const nameLen = raw.byteLength > MAX_NAME_BYTES ? MAX_NAME_BYTES : raw.byteLength;
   const buf = new Uint8Array(PACKET_SIZE.C2S_CREATE_CHARACTER_HEADER_BYTES + nameLen);
   const v = createBinaryView(buf);
+  const hairAndGender = ((pkt.gender ? 1 : 0) << 4) | (pkt.hairStyle & 0x0f);
   v.setU8(0, C2S_OP.CREATE_CHARACTER);
   v.setU8(1, pkt.classId);
-  v.setU8(2, pkt.hairStyle);
+  v.setU8(2, hairAndGender);
   v.setU8(3, pkt.hairColor);
   v.setU8(4, pkt.outfitPalette);
   v.setU8(5, nameLen);
@@ -54,9 +58,11 @@ export function decodeC2SCreateCharacter(bytes: Uint8Array): C2SCreateCharacterP
     nameLen > 0
       ? textDecoder.decode(v.subarray(PACKET_SIZE.C2S_CREATE_CHARACTER_HEADER_BYTES))
       : '';
+  const rawHair = v.getU8(2);
   return {
     classId: v.getU8(1),
-    hairStyle: v.getU8(2),
+    hairStyle: rawHair & 0x0f,
+    gender: (rawHair >> 4) & 1,
     hairColor: v.getU8(3),
     outfitPalette: v.getU8(4),
     name,
@@ -102,16 +108,58 @@ export function decodeC2SPartyOp(bytes: Uint8Array): C2SPartyOpPacket | null {
   };
 }
 
+export function encodeC2SSocialOp(pkt: C2SSocialOpPacket): Uint8Array {
+  const raw = textEncoder.encode(pkt.text);
+  const textLen = raw.byteLength > MAX_SOCIAL_TEXT_BYTES ? MAX_SOCIAL_TEXT_BYTES : raw.byteLength;
+  const buf = new Uint8Array(PACKET_SIZE.C2S_SOCIAL_OP_HEADER_BYTES + textLen);
+  const v = createBinaryView(buf);
+  v.setU8(0, C2S_OP.SOCIAL_OP);
+  v.setU8(1, pkt.subOp);
+  v.setU16(2, pkt.targetEntityId);
+  v.setU8(4, textLen);
+  if (textLen > 0) {
+    v.setBytes(PACKET_SIZE.C2S_SOCIAL_OP_HEADER_BYTES, raw.subarray(0, textLen));
+  }
+  return buf;
+}
+
+export function decodeC2SSocialOp(bytes: Uint8Array): C2SSocialOpPacket | null {
+  if (
+    bytes.byteLength < PACKET_SIZE.C2S_SOCIAL_OP_HEADER_BYTES ||
+    bytes[0] !== C2S_OP.SOCIAL_OP
+  ) {
+    return null;
+  }
+  const v = createBinaryView(bytes);
+  const textLen = v.getU8(4);
+  if (
+    textLen > MAX_SOCIAL_TEXT_BYTES ||
+    bytes.byteLength !== PACKET_SIZE.C2S_SOCIAL_OP_HEADER_BYTES + textLen
+  ) {
+    return null;
+  }
+  const text =
+    textLen > 0
+      ? textDecoder.decode(v.subarray(PACKET_SIZE.C2S_SOCIAL_OP_HEADER_BYTES))
+      : '';
+  return {
+    subOp: v.getU8(1),
+    targetEntityId: v.getU16(2),
+    text,
+  };
+}
+
 // ===== PHASE 4 S2C CODECS =====
 export function encodeS2CCharacterProfile(pkt: S2CCharacterProfilePacket): Uint8Array {
   const raw = textEncoder.encode(pkt.name);
   const nameLen = raw.byteLength > MAX_NAME_BYTES ? MAX_NAME_BYTES : raw.byteLength;
   const buf = new Uint8Array(PACKET_SIZE.S2C_CHARACTER_PROFILE_HEADER_BYTES + nameLen);
   const v = createBinaryView(buf);
+  const hairAndGender = ((pkt.gender ? 1 : 0) << 4) | (pkt.hairStyle & 0x0f);
   v.setU8(0, S2C_OP.CHARACTER_PROFILE);
   v.setU8(1, pkt.created ? 1 : 0);
   v.setU8(2, pkt.classId);
-  v.setU8(3, pkt.hairStyle);
+  v.setU8(3, hairAndGender);
   v.setU8(4, pkt.hairColor);
   v.setU8(5, pkt.outfitPalette);
   v.setU8(6, pkt.difficulty);
@@ -141,10 +189,12 @@ export function decodeS2CCharacterProfile(bytes: Uint8Array): S2CCharacterProfil
     nameLen > 0
       ? textDecoder.decode(v.subarray(PACKET_SIZE.S2C_CHARACTER_PROFILE_HEADER_BYTES))
       : '';
+  const rawHair = v.getU8(3);
   return {
     created: v.getU8(1),
     classId: v.getU8(2),
-    hairStyle: v.getU8(3),
+    hairStyle: rawHair & 0x0f,
+    gender: (rawHair >> 4) & 1,
     hairColor: v.getU8(4),
     outfitPalette: v.getU8(5),
     difficulty: v.getU8(6),
@@ -261,4 +311,59 @@ export function decodeS2CPartySync(bytes: Uint8Array): S2CPartySyncPacket | null
     return null;
   }
   return { partyId, leaderEntityId, members };
+}
+
+export function encodeS2CSocialEvent(pkt: S2CSocialEventPacket): Uint8Array {
+  const rawName = textEncoder.encode(pkt.srcName);
+  const nameLen = rawName.byteLength > MAX_NAME_BYTES ? MAX_NAME_BYTES : rawName.byteLength;
+  const rawText = textEncoder.encode(pkt.text);
+  const textLen =
+    rawText.byteLength > MAX_SOCIAL_TEXT_BYTES ? MAX_SOCIAL_TEXT_BYTES : rawText.byteLength;
+  const buf = new Uint8Array(PACKET_SIZE.S2C_SOCIAL_EVENT_HEADER_BYTES + nameLen + textLen);
+  const v = createBinaryView(buf);
+  v.setU8(0, S2C_OP.SOCIAL_EVENT);
+  v.setU8(1, pkt.subOp);
+  v.setU16(2, pkt.srcEntityId);
+  v.setU16(4, pkt.dstEntityId);
+  v.setU8(6, nameLen);
+  v.setU8(7, textLen);
+  let cursor = PACKET_SIZE.S2C_SOCIAL_EVENT_HEADER_BYTES;
+  if (nameLen > 0) {
+    v.setBytes(cursor, rawName.subarray(0, nameLen));
+    cursor += nameLen;
+  }
+  if (textLen > 0) {
+    v.setBytes(cursor, rawText.subarray(0, textLen));
+  }
+  return buf;
+}
+
+export function decodeS2CSocialEvent(bytes: Uint8Array): S2CSocialEventPacket | null {
+  if (
+    bytes.byteLength < PACKET_SIZE.S2C_SOCIAL_EVENT_HEADER_BYTES ||
+    bytes[0] !== S2C_OP.SOCIAL_EVENT
+  ) {
+    return null;
+  }
+  const v = createBinaryView(bytes);
+  const nameLen = v.getU8(6);
+  const textLen = v.getU8(7);
+  if (
+    nameLen > MAX_NAME_BYTES ||
+    textLen > MAX_SOCIAL_TEXT_BYTES ||
+    bytes.byteLength !== PACKET_SIZE.S2C_SOCIAL_EVENT_HEADER_BYTES + nameLen + textLen
+  ) {
+    return null;
+  }
+  const nameStart = PACKET_SIZE.S2C_SOCIAL_EVENT_HEADER_BYTES;
+  const textStart = nameStart + nameLen;
+  const srcName = nameLen > 0 ? textDecoder.decode(v.subarray(nameStart, textStart)) : '';
+  const text = textLen > 0 ? textDecoder.decode(v.subarray(textStart, textStart + textLen)) : '';
+  return {
+    subOp: v.getU8(1),
+    srcEntityId: v.getU16(2),
+    dstEntityId: v.getU16(4),
+    srcName,
+    text,
+  };
 }

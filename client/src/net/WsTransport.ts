@@ -5,11 +5,11 @@ import {
   decodeS2CDungeonState, decodeS2CGhostParkAck, decodeS2CGhostParkDeferred, decodeS2CInventorySync,
   decodeS2CMapChange, decodeS2CPartySync, decodeS2CPong, decodeS2CProgressionSync,
   decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta, decodeS2CSnapshotFull,
-  decodeS2CTelegraph, decodeS2CVitalsSync, decodeS2CWelcome,
+  decodeS2CSocialEvent, decodeS2CTelegraph, decodeS2CVitalsSync, decodeS2CWelcome,
   encodeC2SAllocStats, encodeC2SAuth, encodeC2SBasicAttack, encodeC2SChatEmote,
   encodeC2SCreateCharacter, encodeC2SGhostPark, encodeC2SInteract, encodeC2SMoveTarget,
   encodeC2SPartyOp, encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth,
-  encodeC2SRespawn, encodeC2SSetDifficulty, encodeC2SSpellbookOp, encodeC2SUseItem,
+  encodeC2SRespawn, encodeC2SSetDifficulty, encodeC2SSocialOp, encodeC2SSpellbookOp, encodeC2SUseItem,
   encodeC2SUseSkill, encodeC2SWarpDash,
   peekOpcode, type S2CRenewAckPacket,
 } from '@rpg/shared';
@@ -150,14 +150,18 @@ export class WsTransport {
     hairColor: number,
     outfitPalette: number,
     name: string,
+    gender = 0,
   ): void {
-    this.sendRaw(encodeC2SCreateCharacter({ classId, hairStyle, hairColor, outfitPalette, name }));
+    this.sendRaw(encodeC2SCreateCharacter({ classId, hairStyle, hairColor, outfitPalette, name, gender: gender & 1 }));
   }
   sendSetDifficulty(difficulty: number): void {
     this.sendRaw(encodeC2SSetDifficulty(difficulty));
   }
   sendPartyOp(subOp: number, targetEntityId: number): void {
     this.sendRaw(encodeC2SPartyOp(subOp, targetEntityId));
+  }
+  sendSocialOp(subOp: number, targetEntityId: number, text = ''): void {
+    this.sendRaw(encodeC2SSocialOp({ subOp, targetEntityId, text }));
   }
 
   closeLocal(): void {
@@ -260,6 +264,7 @@ export class WsTransport {
       case S2C_OP.CHARACTER_PROFILE: { const p = decodeS2CCharacterProfile(bytes); if (p) this.handlers.onCharacterProfile?.(p); break; }
       case S2C_OP.DUNGEON_STATE: { const p = decodeS2CDungeonState(bytes); if (p) this.handlers.onDungeonState?.(p); break; }
       case S2C_OP.PARTY_SYNC: { const p = decodeS2CPartySync(bytes); if (p) this.handlers.onPartySync?.(p); break; }
+      case S2C_OP.SOCIAL_EVENT: { const p = decodeS2CSocialEvent(bytes); if (p) this.handlers.onSocialEvent?.(p); break; }
       case S2C_OP.PONG: { const p = decodeS2CPong(bytes); if (p) { this.telemetry.recordPong(p.clientTimeLowMs); this.handlers.onPong?.(p); } break; }
       default: break;
     }

@@ -109,10 +109,10 @@ export class WasdController {
 
     this.moveTimer = window.setInterval(() => {
       const vec = this.getMoveVector();
-      if (Math.hypot(vec.dx, vec.dy) > 0.15) {
+      if (Math.hypot(vec.dx, vec.dy) > 0.08) {
         this.callbacks.onMoveVector(vec.dx, vec.dy);
       }
-    }, 100);
+    }, 90);
   }
 
   detach(): void {

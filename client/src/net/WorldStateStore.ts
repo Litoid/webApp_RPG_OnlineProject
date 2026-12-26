@@ -29,6 +29,7 @@ export interface BagSlotView { itemId: number; qty: number; rarity: number; }
 export class WorldStateStore {
   readonly entities: ClientEntity[];
   readonly skillReadyAtTicks = new Uint32Array(16);
+  readonly spellReadyAtTicks = new Uint32Array(16);
   readonly inventoryQtys = new Uint16Array(MAX_INVENTORY_SLOTS + 24);
   readonly inventoryIds = new Uint16Array(MAX_INVENTORY_SLOTS);
   readonly inventorySlotQtys = new Uint16Array(MAX_INVENTORY_SLOTS);
@@ -73,19 +74,26 @@ export class WorldStateStore {
   aimTx = -1;
   aimTy = -1;
   aimSpellId = 0;
+  skillAimDragActive = false;
+  skillAimCancelHover = false;
 
   selfTx = TOWN_SPAWN_TX;
   selfTy = TOWN_SPAWN_TY;
+  lastMoveDx = 0;
+  lastMoveDy = 1;
   playerDead = false;
   deathAtMs = 0;
   lastServerTick = 0;
   graceUntilTick = 0;
   selectedTargetId = 0;
+  autoAttackTargetId = 0;
+  duelOpponentId = 0;
   freezeMode = false;
 
-  // Phase 4: Character profile, Void Vault dungeon, and Party state
+  // Phase 4: Character profile, Void Vault dungeon, Party, and Social state
   charCreated = true;
   charClass = 1;
+  gender = 0;
   hairStyle = 0;
   hairColor = 0;
   outfitPalette = 0;
@@ -100,6 +108,7 @@ export class WorldStateStore {
   partyLeaderId = 0;
   pendingInvitePartyId = 0;
   partyMembers: PartyMemberEntry[] = [];
+  friends: string[] = [];
 
   constructor() {
     this.entities = Array.from({ length: MAX_CLIENT_ENTITIES }, () => ({
@@ -127,9 +136,10 @@ export class WorldStateStore {
   applyCharacterProfile(pkt: S2CCharacterProfilePacket): void {
     this.charCreated = pkt.created !== 0;
     this.charClass = pkt.classId > 0 ? pkt.classId : 1;
+    this.gender = (pkt.gender ?? 0) & 1;
     this.hairStyle = pkt.hairStyle & 0x03;
-    this.hairColor = Math.max(0, Math.min(5, pkt.hairColor | 0));
-    this.outfitPalette = pkt.outfitPalette & 0x03;
+    this.hairColor = Math.max(0, Math.min(7, pkt.hairColor | 0));
+    this.outfitPalette = Math.max(0, Math.min(7, pkt.outfitPalette | 0));
     this.difficulty = Math.max(0, Math.min(2, pkt.difficulty | 0));
     if (pkt.name && pkt.name.length > 0) this.charName = pkt.name;
   }
@@ -144,22 +154,14 @@ export class WorldStateStore {
   }
 
   applyPartySync(pkt: S2CPartySyncPacket): void {
-    const inParty = pkt.members.length > 0 && pkt.partyId > 0;
-    if (inParty) {
-      this.partyId = pkt.partyId >>> 0;
-      this.partyLeaderId = pkt.leaderEntityId >>> 0;
-      this.pendingInvitePartyId = 0;
-      this.partyMembers = pkt.members.slice(0, 4);
-    } else if (pkt.partyId > 0 && pkt.members.length === 0) {
+    if (pkt.members.length > 0 && pkt.partyId > 0) {
+      this.partyId = pkt.partyId >>> 0; this.partyLeaderId = pkt.leaderEntityId >>> 0;
+      this.pendingInvitePartyId = 0; this.partyMembers = pkt.members.slice(0, 4);
+    } else if (pkt.partyId > 0) {
       this.pendingInvitePartyId = pkt.partyId >>> 0;
-      this.partyId = 0;
-      this.partyLeaderId = 0;
-      this.partyMembers = [];
+      this.partyId = 0; this.partyLeaderId = 0; this.partyMembers = [];
     } else {
-      this.partyId = 0;
-      this.partyLeaderId = 0;
-      this.pendingInvitePartyId = 0;
-      this.partyMembers = [];
+      this.partyId = 0; this.partyLeaderId = 0; this.pendingInvitePartyId = 0; this.partyMembers = [];
     }
   }
 
@@ -296,8 +298,10 @@ export class WorldStateStore {
     return ent && ent.active ? ent : undefined;
   }
   hasEntity(entityId: number): boolean { return this.getEntityById(entityId) !== undefined; }
-  setSkillReadyAt(slotId: number, readyAtTick: number): void {
-    if (slotId >= 0 && slotId < this.skillReadyAtTicks.length) this.skillReadyAtTicks[slotId] = readyAtTick >>> 0;
+  setSkillReadyAt(slotId: number, readyAtTick: number, skillId = 0): void {
+    const tick = readyAtTick >>> 0;
+    if (slotId >= 0 && slotId < this.skillReadyAtTicks.length) this.skillReadyAtTicks[slotId] = tick;
+    if (skillId > 0 && skillId < this.spellReadyAtTicks.length) this.spellReadyAtTicks[skillId] = tick;
   }
 
   // ===== COMBAT, TELEGRAPHS & SOCIAL =====

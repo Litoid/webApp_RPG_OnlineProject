@@ -2,9 +2,10 @@
 import {
   EQUIP_SLOT_COUNT,
   ITEM_KIND,
-  ITEM_RARITY,
+  canClassEquipItem,
   computeDerivedStats,
   computeItemEffectiveStats,
+  getItemClassLabel,
   getItemDef,
 } from '@rpg/shared';
 import type { WorldStateStore } from '../net/WorldStateStore.js';
@@ -152,7 +153,11 @@ export class InventoryWindow {
     }
 
     const isGear = def.equipSlot >= 0;
-    this.useBtn.textContent = isGear ? 'Equip' : (def.kind === ITEM_KIND.POTION_HP || def.kind === ITEM_KIND.POTION_MP ? 'Use' : 'Inspect');
+    const classAllowed = !isGear || canClassEquipItem(this.store.charClass, bag.itemId);
+    this.useBtn.disabled = isGear && !classAllowed;
+    this.useBtn.textContent = isGear
+      ? (classAllowed ? 'Equip' : 'Wrong Class')
+      : (def.kind === ITEM_KIND.POTION_HP || def.kind === ITEM_KIND.POTION_MP ? 'Use' : 'Inspect');
     const eqId = isGear ? (this.store.equipIds[def.equipSlot] ?? 0) : 0;
     const eqRarity = isGear ? (this.store.equipRarities[def.equipSlot] ?? 0) : 0;
 
@@ -179,6 +184,15 @@ export class InventoryWindow {
     sub.style.color = '#9fb0e0';
     sub.textContent = `${RARITY_NAMES[rarity] ?? 'Common'} · ${def.affixLabel}`;
     card.appendChild(sub);
+
+    if (def.equipSlot >= 0) {
+      const clsLabel = getItemClassLabel(itemId);
+      const allowed = canClassEquipItem(this.store.charClass, itemId);
+      const clsTag = document.createElement('div');
+      clsTag.className = allowed ? 'spark-cls-ok' : 'spark-cls-deny';
+      clsTag.textContent = allowed ? `Class: ${clsLabel}` : `Wrong class for this weapon (${clsLabel} only)`;
+      card.appendChild(clsTag);
+    }
 
     if (stats.atk > 0 || stats.matk > 0) {
       const line = document.createElement('div');

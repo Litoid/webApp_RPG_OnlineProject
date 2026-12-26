@@ -1,19 +1,9 @@
 // made by alienGraphs | client/src/main.ts
 import { GhostIdleController } from '@rpg/ghost';
 import {
-  ENTITY_KIND,
-  ITEM_ID,
-  MAP_ID,
-  QUEUED_ACTION_KIND,
-  SESSION_STATE,
-  SKILL_CAST_TICKS,
-  SKILL_RESULT_STATUS,
-  TICK_MS,
-  getMapSpec,
-  isInSafeZone,
-  type IGhostClientHost,
-  type QueuedPlayerAction,
-  type SkillSlotId,
+  ENTITY_KIND, ITEM_ID, MAP_ID, QUEUED_ACTION_KIND, SESSION_STATE,
+  SKILL_CAST_TICKS, SKILL_RESULT_STATUS, TICK_MS, getDifficultySpec, getMapSpec, isInSafeZone,
+  type IGhostClientHost, type QueuedPlayerAction, type SkillSlotId,
 } from '@rpg/shared';
 import { SoundEngine } from './audio/SoundEngine.js';
 import { promptLogin, type AuthSession } from './auth/FirebaseClientAuth.js';
@@ -24,13 +14,8 @@ import { WasdController } from './input/WasdController.js';
 import { WorldStateStore } from './net/WorldStateStore.js';
 import { WsTransport } from './net/WsTransport.js';
 import {
-  buildAllItemIcons,
-  buildArtProvider,
-  computeWasdTargetTile,
-  findKafraEntityId,
-  handleCanvasTap,
-  handleCombatEventPacket,
-  triggerSpellSlot,
+  buildAllItemIcons, buildArtProvider, computeWasdTargetTile, findKafraEntityId, fireSpellAt,
+  handleCanvasTap, handleCombatEventPacket, stepAutoAttack, triggerDirectionalDash, triggerSpellSlot,
   type Phase3ActionContext,
 } from './Phase3Wiring.js';
 import { createPhase4Controller, type Phase4Controller } from './Phase4Wiring.js';
@@ -127,13 +112,7 @@ async function bootstrap(): Promise<void> {
     sound.playHeal();
   };
 
-  const triggerDash = (): void => {
-    if (store.playerDead) return;
-    const tx = store.aimTx >= 0 ? store.aimTx : store.selfTx + 3;
-    const ty = store.aimTy >= 0 ? store.aimTy : store.selfTy;
-    transport?.sendWarpDash(tx, ty);
-    sound.playWarpDash();
-  };
+  const triggerDash = (): void => triggerDirectionalDash(actionCtx);
 
   const handleInteractEntity = (entityId: number): void => {
     if (phase4?.handleNpcInteract(entityId)) return;
@@ -161,6 +140,16 @@ async function bootstrap(): Promise<void> {
     onTriggerSkill: (slotId) => triggerSpellSlot(actionCtx, slotId, store.hotbarSpells[slotId] ?? 1, true),
     onTriggerDash: triggerDash,
     onTriggerSpellSlot: (hotbarSlot, spellId) => triggerSpellSlot(actionCtx, hotbarSlot, spellId, true),
+    onAimScreenPos: (cx, cy) => {
+      const t = scene.proj.screenToClampedTile(cx, cy);
+      store.aimTx = t.tx; store.aimTy = t.ty;
+    },
+    onAimReleaseCast: (slot, spellId, cx, cy) => {
+      const t = scene.proj.screenToClampedTile(cx, cy);
+      store.aimSpellId = 0;
+      fireSpellAt(actionCtx, slot, spellId, 0, t.tx, t.ty);
+    },
+    onAimCancel: () => hud?.showToast('Skill cancelled', 900),
     onUseItem: (invSlot, action) => {
       transport?.sendUseItem(invSlot, action);
       const view = store.getBagItemAt(invSlot);
@@ -182,6 +171,10 @@ async function bootstrap(): Promise<void> {
     },
     onSendChatEmote: (emoteId, text) => transport?.sendChatEmote(emoteId, text),
     onSetVolume: (vol) => sound.setVolume(vol),
+    onSetDifficulty: (d) => {
+      transport?.sendSetDifficulty(d);
+      hud?.showToast(`Difficulty: ${getDifficultySpec(d).label}`, 1600);
+    },
     onTestGhostIdle: () => {
       if (ghostController?.triggerGhostIdleNow()) hud?.appendLog('Requesting Ghost-Idle park...');
     },
@@ -191,6 +184,7 @@ async function bootstrap(): Promise<void> {
       return muted;
     },
     onToggleBgm: () => phase4?.toggleBgm() ?? sound.toggleBgm(),
+    onToggleFullscreen: () => phase4?.toggleFullscreen(),
     onRequestRespawn: () => transport?.sendRespawn(),
   });
   hud.setArtProvider(buildArtProvider(assets));
@@ -297,7 +291,9 @@ async function bootstrap(): Promise<void> {
       onCharacterProfile: (pkt) => phase4?.onCharacterProfile(pkt),
       onDungeonState: (pkt) => phase4?.onDungeonState(pkt),
       onPartySync: (pkt) => phase4?.onPartySync(pkt),
+      onSocialEvent: (pkt) => phase4?.onSocialEvent(pkt),
       onMapChange: (pkt) => {
+        scene.triggerMapFade();
         store.applyMapChange(pkt);
         syncZoneAudio();
         const spec = getMapSpec(pkt.mapId);
@@ -316,7 +312,7 @@ async function bootstrap(): Promise<void> {
         hud?.showToast('Chest Opened!', 2200);
       },
       onSkillResult: (pkt) => {
-        store.setSkillReadyAt(pkt.slotId, pkt.readyAtTick);
+        store.setSkillReadyAt(pkt.slotId, pkt.readyAtTick, pkt.skillId);
         if (pkt.status === SKILL_RESULT_STATUS.OK) {
           const caster = store.getEntityById(pkt.casterId);
           scene.startEntityCast(pkt.casterId, pkt.skillId, SKILL_CAST_TICKS * TICK_MS);
@@ -354,6 +350,11 @@ async function bootstrap(): Promise<void> {
   });
 
   scene.setTapHandler((ev) => handleCanvasTap(actionCtx, ev));
+  scene.setLongPressHandler((ev) => {
+    if (ev.entity && ev.entity.kind === ENTITY_KIND.PLAYER && ev.entity.entityId !== store.selfId) {
+      phase4?.openPlayerWheel(ev.sx, ev.sy, ev.entity.entityId);
+    }
+  });
   scene.start();
 
   let lastHudMs = performance.now();
@@ -363,6 +364,7 @@ async function bootstrap(): Promise<void> {
     scene.setDeathMode(store.playerDead, store.playerDead ? Math.max(0, nowMs - store.deathAtMs) : 0);
     if (nowMs - lastHudMs >= 80) {
       lastHudMs = nowMs;
+      stepAutoAttack(actionCtx, nowMs);
       hud?.update();
       phase4?.refreshFrame(nowMs);
     }

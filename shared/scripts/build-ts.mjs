@@ -15,7 +15,7 @@ import { stripTypeScriptTypes } from 'node:module';
 
 // ===== BUILD CONFIGURATION =====
 const WORKSPACE_NAMES = ['shared', 'ghost', 'server', 'client'];
-const CLIENT_ASSET_VERSION = 'p4v1';
+const CLIENT_ASSET_VERSION = 'p4v2';
 
 // ===== FILE COLLECTION & REWRITING =====
 function collectFilesByExt(dir, ext, out) {

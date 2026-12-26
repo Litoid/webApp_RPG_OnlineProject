@@ -57,6 +57,7 @@ const MAX_PROJ = 24;
 const EFFECT_MONSTER_SLASH = 10;
 const EFFECT_JELLY_POP = 11;
 
+// ===== COMBAT VFX LAYER =====
 export class CombatVfxLayer {
   hoverTx = -1;
   hoverTy = -1;
@@ -69,10 +70,6 @@ export class CombatVfxLayer {
   private readonly ripple: MoveRipple = { active: false, tx: 0, ty: 0, startedAtMs: 0 };
   private readonly pt: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly pt2: ScreenPoint = { x: 0, y: 0, depth: 0 };
-  private readonly ptA: ScreenPoint = { x: 0, y: 0, depth: 0 };
-  private readonly ptB: ScreenPoint = { x: 0, y: 0, depth: 0 };
-  private readonly ptC: ScreenPoint = { x: 0, y: 0, depth: 0 };
-  private readonly ptD: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private popCursor = 0;
 
   constructor() {
@@ -256,6 +253,7 @@ export class CombatVfxLayer {
     }
   }
 
+  // ===== GROUND & OVERLAY RENDER =====
   renderGroundLayer(
     ctx: CanvasRenderingContext2D,
     proj: IsoProjection,
@@ -263,9 +261,7 @@ export class CombatVfxLayer {
     store?: RenderStoreView,
   ): void {
     const scale = proj.getTileScale();
-    if (this.hoverTx >= 0 && this.hoverTy >= 0) {
-      this.drawTileDiamond(ctx, proj, this.hoverTx, this.hoverTy, 'rgba(66, 224, 255, 0.2)', '#4ae8ff');
-    }
+
     if (store?.telegraphs) {
       for (let i = 0; i < store.telegraphs.length; i++) {
         const tg = store.telegraphs[i]!;
@@ -277,6 +273,7 @@ export class CombatVfxLayer {
         }
       }
     }
+
     if (store && store.aimSpellId && store.aimSpellId > 0) {
       const spDef = getSpellById(store.aimSpellId);
       const selfPos = getSelfWorldPos(store);
@@ -285,21 +282,27 @@ export class CombatVfxLayer {
       const r = spDef ? Math.max(1, spDef.aoeRadiusTiles) * scale : scale * 1.5;
       drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r);
     }
+
+    // Soft expanding destination circle ripple on move
     if (this.ripple.active) {
       const age = nowMs - this.ripple.startedAtMs;
-      if (age >= 500) {
+      if (age >= 480) {
         this.ripple.active = false;
       } else {
-        const t = age / 500;
+        const t = age / 480;
         const p = proj.worldToScreen(this.ripple.tx, this.ripple.ty, 0, this.pt);
-        const r = scale * (0.2 + t * 0.55);
+        const r = scale * (0.18 + t * 0.56);
         ctx.save();
-        ctx.strokeStyle = `rgba(98, 255, 148, ${1 - t})`;
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = `rgba(98, 255, 198, ${(1 - t) * 0.85})`;
+        ctx.lineWidth = 2.0;
         ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = `rgba(148, 232, 255, ${(1 - t) * 0.45})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.62, r * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
     }
+
     if (store) {
       for (let i = 0; i < MAX_CASTS; i++) {
         const c = this.casts[i];
@@ -334,17 +337,6 @@ export class CombatVfxLayer {
     this.renderEffects(ctx, proj, nowMs);
     renderCastBanners(ctx, proj, this.banners, this.pt, nowMs);
     renderDamagePops(ctx, proj, this.pops, this.pt, nowMs);
-  }
-
-  private drawTileDiamond(ctx: CanvasRenderingContext2D, proj: IsoProjection, tx: number, ty: number, fill: string, stroke: string): void {
-    const a = proj.worldToScreen(tx - 0.5, ty - 0.5, 0, this.ptA);
-    const b = proj.worldToScreen(tx + 0.5, ty - 0.5, 0, this.ptB);
-    const c = proj.worldToScreen(tx + 0.5, ty + 0.5, 0, this.ptC);
-    const d = proj.worldToScreen(tx - 0.5, ty + 0.5, 0, this.ptD);
-    ctx.save();
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
-    ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
-    ctx.restore();
   }
 
   private renderEffects(ctx: CanvasRenderingContext2D, proj: IsoProjection, nowMs: number): void {

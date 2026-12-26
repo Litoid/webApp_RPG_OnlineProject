@@ -290,6 +290,37 @@ export function isRangedWeaponItem(itemId: number): boolean {
   return def.kind === ITEM_KIND.WEAPON_STAFF || def.kind === ITEM_KIND.WEAPON_BOW;
 }
 
+export function canClassEquipItem(classId: number, itemId: number): boolean {
+  const def = getItemDef(itemId);
+  if (!def || def.equipSlot < 0) {
+    return false;
+  }
+  if (
+    classId === 2 &&
+    (def.kind === ITEM_KIND.WEAPON_MELEE || def.kind === ITEM_KIND.WEAPON_STAFF)
+  ) {
+    return false;
+  }
+  if (classId === 1 && def.kind === ITEM_KIND.WEAPON_BOW) {
+    return false;
+  }
+  return true;
+}
+
+export function getItemClassLabel(itemId: number): string {
+  const def = getItemDef(itemId);
+  if (!def) {
+    return 'All Classes';
+  }
+  if (def.kind === ITEM_KIND.WEAPON_BOW) {
+    return 'Magick Archer';
+  }
+  if (def.kind === ITEM_KIND.WEAPON_MELEE || def.kind === ITEM_KIND.WEAPON_STAFF) {
+    return 'Magi Fighter';
+  }
+  return 'All Classes';
+}
+
 export function getRarityMultiplier(rarity: number): number {
   if (rarity === ITEM_RARITY.BLUE) {
     return 1.2;

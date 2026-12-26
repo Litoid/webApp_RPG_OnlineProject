@@ -11,6 +11,8 @@ interface ZoneTheme {
   readonly arpWave: OscillatorType;
 }
 
+const MAX_ACTIVE_VOICES = 14;
+
 const STARHAVEN_THEME: ZoneTheme = {
   tempoMs: 420,
   chords: [
@@ -53,14 +55,18 @@ const VAULT_THEME: ZoneTheme = {
   arpWave: 'sawtooth',
 };
 
+// ===== SHATTER-PROOF SOUND ENGINE =====
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private bgmGain: GainNode | null = null;
   private bgmFilter: BiquadFilterNode | null = null;
   private bgmTimer: number | null = null;
+  private activeVoices = 0;
   private muted = false;
   private bgmMuted = false;
+  private pageHidden = false;
   private volume = 0.35;
   private inSafeZone = true;
   private mapId: number = MAP_ID.STARHAVEN_BASE;
@@ -68,11 +74,37 @@ export class SoundEngine {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      const unlockHandler = (): void => {
-        this.unlock();
+      const resumeHandler = (): void => {
+        if (!this.ctx) {
+          this.unlock();
+        } else if (this.ctx.state === 'suspended' && !this.pageHidden) {
+          void this.ctx.resume();
+        }
       };
-      window.addEventListener('pointerdown', unlockHandler, { once: true, passive: true });
-      window.addEventListener('keydown', unlockHandler, { once: true, passive: true });
+      // Persistent non-once resume listeners keep Android Chrome WebAudio alive
+      window.addEventListener('pointerdown', resumeHandler, { passive: true });
+      window.addEventListener('touchstart', resumeHandler, { passive: true });
+      window.addEventListener('keydown', resumeHandler, { passive: true });
+
+      document.addEventListener('visibilitychange', () => {
+        this.pageHidden = document.hidden;
+        if (!this.ctx) return;
+        if (document.hidden) {
+          if (this.bgmGain) {
+            this.bgmGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+          }
+          if (this.ctx.state === 'running') {
+            void this.ctx.suspend();
+          }
+        } else {
+          if (this.ctx.state === 'suspended') {
+            void this.ctx.resume();
+          }
+          if (this.bgmGain && !this.bgmMuted) {
+            this.bgmGain.gain.setTargetAtTime(0.14, this.ctx.currentTime, 0.08);
+          }
+        }
+      });
     }
   }
 
@@ -84,9 +116,20 @@ export class SoundEngine {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return;
       this.ctx = new AudioCtor();
+
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
-      this.masterGain.connect(this.ctx.destination);
+
+      // Hard-knee DynamicsCompressorNode prevents audio clipping/shattering
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -14;
+      this.limiter.ratio.value = 12;
+      this.limiter.knee.value = 6;
+      this.limiter.attack.value = 0.003;
+      this.limiter.release.value = 0.15;
+
+      this.masterGain.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
 
       this.bgmFilter = this.ctx.createBiquadFilter();
       this.bgmFilter.type = 'lowpass';
@@ -94,14 +137,36 @@ export class SoundEngine {
       this.bgmFilter.Q.value = 1.2;
 
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = this.bgmMuted ? 0 : 0.14;
+      this.bgmGain.gain.value = this.bgmMuted || this.pageHidden ? 0 : 0.14;
       this.bgmFilter.connect(this.bgmGain);
       this.bgmGain.connect(this.masterGain);
       this.startBgmLoop();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.pageHidden) {
       void this.ctx.resume();
     }
+  }
+
+  // ===== VOICE TRACKING =====
+  private spawnTrackedOsc(
+    type: OscillatorType,
+    dest: AudioNode,
+    stopAt: number,
+  ): { osc: OscillatorNode; env: GainNode } | null {
+    if (!this.ctx || this.activeVoices >= MAX_ACTIVE_VOICES) return null;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    osc.type = type;
+    osc.connect(env);
+    env.connect(dest);
+    this.activeVoices += 1;
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      try { osc.disconnect(); } catch { /* noop */ }
+      try { env.disconnect(); } catch { /* noop */ }
+    };
+    void stopAt;
+    return { osc, env };
   }
 
   // ===== VOLUME & MUTE =====
@@ -112,9 +177,7 @@ export class SoundEngine {
     }
   }
 
-  getVolume(): number {
-    return this.volume;
-  }
+  getVolume(): number { return this.volume; }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
@@ -123,9 +186,7 @@ export class SoundEngine {
     }
   }
 
-  isMuted(): boolean {
-    return this.muted;
-  }
+  isMuted(): boolean { return this.muted; }
 
   toggleMute(): boolean {
     this.setMuted(!this.muted);
@@ -135,18 +196,13 @@ export class SoundEngine {
   toggleBgm(): boolean {
     this.bgmMuted = !this.bgmMuted;
     if (this.bgmGain && this.ctx) {
-      this.bgmGain.gain.setTargetAtTime(this.bgmMuted ? 0 : 0.14, this.ctx.currentTime, 0.08);
+      this.bgmGain.gain.setTargetAtTime(this.bgmMuted || this.pageHidden ? 0 : 0.14, this.ctx.currentTime, 0.08);
     }
     return this.bgmMuted;
   }
 
-  isBgmMuted(): boolean {
-    return this.bgmMuted;
-  }
-
-  setZone(inSafeZone: boolean): void {
-    this.inSafeZone = inSafeZone;
-  }
+  isBgmMuted(): boolean { return this.bgmMuted; }
+  setZone(inSafeZone: boolean): void { this.inSafeZone = inSafeZone; }
 
   setMapZone(mapId: number, inSafeZone: boolean): void {
     const changed = this.mapId !== mapId;
@@ -170,7 +226,7 @@ export class SoundEngine {
     if (this.bgmTimer !== null) return;
     const theme = this.getActiveTheme();
     this.bgmTimer = window.setInterval(() => {
-      if (!this.ctx || !this.bgmFilter || this.muted || this.bgmMuted || this.ctx.state !== 'running') {
+      if (!this.ctx || !this.bgmFilter || this.muted || this.bgmMuted || this.pageHidden || this.ctx.state !== 'running') {
         return;
       }
       const active = this.getActiveTheme();
@@ -179,55 +235,46 @@ export class SoundEngine {
       const bar = Math.floor(step / 8) % active.chords.length;
       this.bgmFilter.frequency.setTargetAtTime(active.cutoffHz, now, 0.18);
 
-      // Warm pad chord swell on each bar downbeat
       if (step % 8 === 0) {
         const chord = active.chords[bar]!;
         const padDur = (active.tempoMs * 8) / 1000;
         for (let i = 0; i < chord.length; i++) {
-          const osc = this.ctx.createOscillator();
-          const env = this.ctx.createGain();
-          osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
-          osc.frequency.setValueAtTime(chord[i]!, now);
-          osc.detune.setValueAtTime((i - 1.5) * 4, now);
-          env.gain.setValueAtTime(0.0001, now);
-          env.gain.linearRampToValueAtTime(0.11, now + 0.35);
-          env.gain.exponentialRampToValueAtTime(0.0001, now + padDur + 0.2);
-          osc.connect(env);
-          env.connect(this.bgmFilter);
-          osc.start(now);
-          osc.stop(now + padDur + 0.25);
+          const stopAt = now + padDur + 0.25;
+          const voice = this.spawnTrackedOsc(i % 2 === 0 ? 'sawtooth' : 'triangle', this.bgmFilter, stopAt);
+          if (!voice) break;
+          voice.osc.frequency.setValueAtTime(chord[i]!, now);
+          voice.osc.detune.setValueAtTime((i - 1.5) * 4, now);
+          voice.env.gain.setValueAtTime(0.0001, now);
+          voice.env.gain.linearRampToValueAtTime(0.11, now + 0.35);
+          voice.env.gain.exponentialRampToValueAtTime(0.0001, now + padDur + 0.2);
+          voice.osc.start(now);
+          voice.osc.stop(stopAt);
         }
       }
 
-      // Gentle sub-bass pulse on beats 0 and 4
       if (step % 4 === 0) {
-        const bassFreq = active.bass[bar] ?? 110;
-        const bOsc = this.ctx.createOscillator();
-        const bEnv = this.ctx.createGain();
-        bOsc.type = 'sine';
-        bOsc.frequency.setValueAtTime(bassFreq, now);
-        bEnv.gain.setValueAtTime(0.0001, now);
-        bEnv.gain.linearRampToValueAtTime(0.32, now + 0.04);
-        bEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
-        bOsc.connect(bEnv);
-        bEnv.connect(this.bgmFilter);
-        bOsc.start(now);
-        bOsc.stop(now + 0.95);
+        const stopAt = now + 0.95;
+        const voice = this.spawnTrackedOsc('sine', this.bgmFilter, stopAt);
+        if (voice) {
+          voice.osc.frequency.setValueAtTime(active.bass[bar] ?? 110, now);
+          voice.env.gain.setValueAtTime(0.0001, now);
+          voice.env.gain.linearRampToValueAtTime(0.32, now + 0.04);
+          voice.env.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+          voice.osc.start(now);
+          voice.osc.stop(stopAt);
+        }
       }
 
-      // Dreamy arpeggiated synth bell lead
-      const arpFreq = active.arp[step % active.arp.length] ?? 523.25;
-      const aOsc = this.ctx.createOscillator();
-      const aEnv = this.ctx.createGain();
-      aOsc.type = active.arpWave;
-      aOsc.frequency.setValueAtTime(arpFreq, now);
-      aEnv.gain.setValueAtTime(0.0001, now);
-      aEnv.gain.linearRampToValueAtTime(active.arpWave === 'sawtooth' ? 0.1 : 0.2, now + 0.02);
-      aEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
-      aOsc.connect(aEnv);
-      aEnv.connect(this.bgmFilter);
-      aOsc.start(now);
-      aOsc.stop(now + 0.4);
+      const stopAt = now + 0.4;
+      const aVoice = this.spawnTrackedOsc(active.arpWave, this.bgmFilter, stopAt);
+      if (aVoice) {
+        aVoice.osc.frequency.setValueAtTime(active.arp[step % active.arp.length] ?? 523.25, now);
+        aVoice.env.gain.setValueAtTime(0.0001, now);
+        aVoice.env.gain.linearRampToValueAtTime(active.arpWave === 'sawtooth' ? 0.1 : 0.2, now + 0.02);
+        aVoice.env.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+        aVoice.osc.start(now);
+        aVoice.osc.stop(stopAt);
+      }
 
       this.noteStep += 1;
     }, theme.tempoMs);
@@ -237,22 +284,20 @@ export class SoundEngine {
     freqStart: number, freqEnd: number, durationSec: number,
     type: OscillatorType, volume: number, delaySec = 0,
   ): void {
-    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.masterGain || this.muted || this.pageHidden || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime + delaySec;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, now);
+    const stopAt = now + durationSec + 0.02;
+    const voice = this.spawnTrackedOsc(type, this.masterGain, stopAt);
+    if (!voice) return;
+    voice.osc.frequency.setValueAtTime(freqStart, now);
     if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+      voice.osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
     }
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + durationSec + 0.02);
+    voice.env.gain.setValueAtTime(0.0001, now);
+    voice.env.gain.linearRampToValueAtTime(volume, now + 0.01);
+    voice.env.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+    voice.osc.start(now);
+    voice.osc.stop(stopAt);
   }
 
   // ===== PHASE 2 SFX =====
@@ -329,7 +374,6 @@ export class SoundEngine {
     this.playTone(440, 659.25, 0.2, 'triangle', 0.16, 0.1);
     this.playTone(880, 1318.5, 0.3, 'sine', 0.16, 0.22);
   }
-
   playPartyChime(): void {
     this.playTone(587.33, 587.33, 0.08, 'triangle', 0.12, 0);
     this.playTone(880.0, 1174.66, 0.18, 'sine', 0.14, 0.08);

@@ -4,6 +4,7 @@ import {
   C2S_OP,
   MAP_ID,
   WS_CLOSE_CODE,
+  clampTile,
   decodeC2SAuth,
   decodeC2SGhostPark,
   decodeC2SMoveTarget,
@@ -23,6 +24,7 @@ import type { ITokenVerifier } from '../auth/FirebaseTokenVerifier.js';
 import type { FirestoreWriteCoalescer, PersistedCharacterRecord } from '../persistence/FirestoreWriteCoalescer.js';
 import { CombatSystem, type CombatCallbacks } from '../world/CombatSystem.js';
 import type { DropPool } from '../world/DropPool.js';
+import { DuelSocialManager } from '../world/DuelSocialManager.js';
 import { DungeonController } from '../world/DungeonController.js';
 import type { MonsterPool } from '../world/MonsterPool.js';
 import { PartyManager } from '../world/PartyManager.js';
@@ -62,6 +64,7 @@ export class WsGateway {
   private readonly zones: WorldZoneManager;
   private readonly dungeon: DungeonController;
   private readonly parties: PartyManager;
+  private readonly duels: DuelSocialManager;
   private readonly persistence: FirestoreWriteCoalescer;
   private readonly ghostCoordinator: IGhostServerParkCoordinator;
   private readonly getCurrentTick: () => number;
@@ -81,6 +84,7 @@ export class WsGateway {
     this.zones = opts.zones ?? new WorldZoneManager();
     this.dungeon = opts.dungeon ?? new DungeonController(opts.monsters);
     this.parties = opts.parties ?? new PartyManager(opts.players.capacity);
+    this.duels = new DuelSocialManager(opts.players.capacity);
     this.persistence = opts.persistence;
     this.ghostCoordinator = opts.ghostCoordinator;
     this.getCurrentTick = opts.getCurrentTick;
@@ -89,7 +93,7 @@ export class WsGateway {
     this.sender = new PacketSender(opts.players, this.sessions, txBuf);
     this.snapshots = new SnapshotBroadcaster(opts.players, opts.monsters, opts.drops, opts.spatialGrid, this.zones, this.sessions, txBuf);
 
-    const combat = new CombatSystem(opts.players, opts.monsters, opts.drops, this.dungeon, this.parties);
+    const combat = new CombatSystem(opts.players, opts.monsters, opts.drops, this.dungeon, this.parties, this.duels);
     const combatCallbacks: CombatCallbacks = {
       emitSkillResult: (casterSlot, status, slotId, skillId, casterId, targetId, tx, ty, readyAtTick) => {
         this.sender.sendSkillResult(casterSlot, status, slotId, skillId, casterId, targetId, tx, ty, readyAtTick);
@@ -104,9 +108,17 @@ export class WsGateway {
       },
       onProgressionChanged: (slotIndex) => this.sender.sendProgressionSync(slotIndex, this.getCurrentTick()),
       onDungeonChanged: () => this.sender.broadcastDungeonState(this.dungeon.buildPacket(MAP_ID.VOID_VAULT, 0)),
+      onDuelEnded: (winnerSlot, loserSlot) => this.duels.broadcastDuelVictory(winnerSlot, loserSlot, this.players, this.sender),
     };
-    this.combatHandler = new WsCombatHandler(opts.players, opts.monsters, combat, this.sender, combatCallbacks);
-    this.actionHandler = new WsActionHandler(opts.players, opts.monsters, opts.drops, this.zones, combat, combatCallbacks, this.sender, this.snapshots, this.persistence, this.dungeon, this.parties);
+    this.combatHandler = new WsCombatHandler(
+      opts.players,
+      opts.monsters,
+      combat,
+      this.sender,
+      combatCallbacks,
+      (slot, mapId, tx, ty, tick) => this.actionHandler.handleMapTransition(slot, mapId, tx, ty, tick),
+    );
+    this.actionHandler = new WsActionHandler(opts.players, opts.monsters, opts.drops, this.zones, combat, combatCallbacks, this.sender, this.snapshots, this.persistence, this.dungeon, this.parties, this.duels);
 
     this.slotAccess = {
       getSlotState: (slotIndex: number): SessionStateCode => this.players.getState(slotIndex),
@@ -119,6 +131,7 @@ export class WsGateway {
       sendParkAckAndClose4000: (slotIndex: number, serverTick: number, tx: number, ty: number): void => {
         const sock = this.sender.sendParkAck(slotIndex, serverTick, tx, ty);
         if (sock !== null && sock.isOpen()) sock.close(WS_CLOSE_CODE.GHOST_IDLE_PARKED, 'GHOST_IDLE_PARKED');
+        this.duels.clearPlayer(slotIndex);
         this.cleanupParty(slotIndex);
         this.monsters.clearAggroForPlayer(slotIndex);
         this.sessions.unbindSlot(slotIndex);
@@ -226,6 +239,7 @@ export class WsGateway {
     if (existingSlot >= 0) {
       const oldSocket = this.sessions.getSocketBySlot(existingSlot);
       await this.flushSlot(existingSlot);
+      this.duels.clearPlayer(existingSlot);
       this.cleanupParty(existingSlot);
       this.monsters.clearAggroForPlayer(existingSlot);
       this.sessions.unbindSlot(existingSlot);
@@ -236,16 +250,21 @@ export class WsGateway {
     const slotIndex = this.players.allocateSlot();
     if (slotIndex < 0) { conn.close(WS_CLOSE_CODE.CHANNEL_FULL, 'CHANNEL_FULL'); return; }
     const loaded = await this.persistence.loadCharacter(identity.uid);
-    this.players.tx[slotIndex] = loaded.tx;
-    this.players.ty[slotIndex] = loaded.ty;
-    this.players.targetTx[slotIndex] = loaded.tx;
-    this.players.targetTy[slotIndex] = loaded.ty;
+    const safeTx = clampTile(loaded.tx);
+    const safeTy = clampTile(loaded.ty);
+    this.players.tx[slotIndex] = safeTx;
+    this.players.ty[slotIndex] = safeTy;
+    this.players.targetTx[slotIndex] = safeTx;
+    this.players.targetTy[slotIndex] = safeTy;
     this.players.level[slotIndex] = loaded.level;
     this.players.exp[slotIndex] = loaded.exp;
     this.players.applyLoadedInventory(slotIndex, loaded.invSlots);
     this.players.prog.applyLoaded(slotIndex, loaded);
+    this.players.prog.mapId[slotIndex] = Math.max(0, Math.min(2, loaded.mapId ?? MAP_ID.STARHAVEN_BASE));
     this.players.prog.recalcDerivedStats(slotIndex);
-    this.players.hp[slotIndex] = Math.min(this.players.maxHp[slotIndex] ?? 200, loaded.hp);
+    const maxHp = this.players.maxHp[slotIndex] ?? 200;
+    this.players.hp[slotIndex] = loaded.hp <= 0 ? maxHp : Math.min(maxHp, loaded.hp);
+    this.players.dead[slotIndex] = 0;
     this.players.sp[slotIndex] = Math.min(this.players.maxSp[slotIndex] ?? 100, loaded.sp);
 
     this.sessions.bind(slotIndex, identity.uid, conn);
@@ -324,6 +343,7 @@ export class WsGateway {
       hairStyle: p.hairStyle[slotIndex] ?? 0,
       hairColor: p.hairColor[slotIndex] ?? 0,
       outfitPalette: p.outfitPalette[slotIndex] ?? 0,
+      gender: p.gender[slotIndex] ?? 0,
       charName: p.charNames[slotIndex] ?? '',
       difficulty: p.difficulty[slotIndex] ?? 0,
     };
@@ -346,6 +366,7 @@ export class WsGateway {
 
   private async flushAndReleaseSlot(slotIndex: number): Promise<void> {
     await this.flushSlot(slotIndex);
+    this.duels.clearPlayer(slotIndex);
     this.cleanupParty(slotIndex);
     this.monsters.clearAggroForPlayer(slotIndex);
     this.players.releaseSlot(slotIndex);

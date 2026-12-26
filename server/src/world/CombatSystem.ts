@@ -24,10 +24,11 @@ import {
   nextReadyTick,
 } from '@rpg/shared';
 import type { DropPool } from './DropPool.js';
+import type { DuelSocialManager } from './DuelSocialManager.js';
 import type { DungeonController } from './DungeonController.js';
 import type { MonsterPool } from './MonsterPool.js';
 import type { PartyManager } from './PartyManager.js';
-import type { PlayerPool } from './PlayerPool.js';
+import { PLAYER_ENTITY_ID_BASE, type PlayerPool } from './PlayerPool.js';
 import { BASIC_ATTACK_COOLDOWN_TICKS } from './PlayerProgression.js';
 
 export interface CombatCallbacks {
@@ -38,6 +39,7 @@ export interface CombatCallbacks {
   onTelegraph?(mapId: number, shape: number, color: number, srcTx: number, srcTy: number, dstTx: number, dstTy: number, radius: number, durationTicks: number, casterId: number): void;
   onProgressionChanged?(slotIndex: number): void;
   onDungeonChanged?(): void;
+  onDuelEnded?(winnerSlot: number, loserSlot: number): void;
 }
 
 export interface SkillValidationResult {
@@ -61,16 +63,25 @@ export class CombatSystem {
   private readonly drops: DropPool;
   private readonly dungeon: DungeonController | undefined;
   private readonly parties: PartyManager | undefined;
+  private readonly duels: DuelSocialManager | undefined;
   private readonly shareBuf: number[];
   private dropRng: number;
   private critRng: number;
 
-  constructor(players: PlayerPool, monsters: MonsterPool, drops: DropPool, dungeon?: DungeonController, parties?: PartyManager) {
+  constructor(
+    players: PlayerPool,
+    monsters: MonsterPool,
+    drops: DropPool,
+    dungeon?: DungeonController,
+    parties?: PartyManager,
+    duels?: DuelSocialManager,
+  ) {
     this.players = players;
     this.monsters = monsters;
     this.drops = drops;
     this.dungeon = dungeon;
     this.parties = parties;
+    this.duels = duels;
     this.shareBuf = [];
     this.dropRng = 0x243f6a88;
     this.critRng = 0x9e3779b9;
@@ -199,6 +210,12 @@ export class CombatSystem {
     const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
     const cx = this.players.tx[casterSlot] ?? 0;
     const cy = this.players.ty[casterSlot] ?? 0;
+    if (this.duels !== undefined && targetEntityId >= PLAYER_ENTITY_ID_BASE) {
+      const targetSlot = this.players.findSlotByEntityId(targetEntityId);
+      if (targetSlot >= 0 && targetSlot !== casterSlot && this.duels.areDueling(casterSlot, targetSlot)) {
+        return this.duels.executeDuelAttack(casterSlot, targetSlot, this.players, mapId, cx, cy, currentTick, (p) => this.rollCrit(p), cb);
+      }
+    }
     if (isSafeTileOnMap(mapId, cx, cy)) return false;
 
     const mIdx = this.monsters.findIndexByEntityId(targetEntityId);

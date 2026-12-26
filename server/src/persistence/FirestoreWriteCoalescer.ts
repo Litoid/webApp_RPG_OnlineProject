@@ -44,6 +44,7 @@ export interface PersistedCharacterRecord {
   hairStyle?: number;
   hairColor?: number;
   outfitPalette?: number;
+  gender?: number;
   charName?: string;
   difficulty?: number;
 }
@@ -94,6 +95,7 @@ export function createDefaultCharacterRecord(uid: string, nowMs: number = Date.n
     hairStyle: 0,
     hairColor: 0,
     outfitPalette: 0,
+    gender: 0,
     charName: '',
     difficulty: 0,
   };

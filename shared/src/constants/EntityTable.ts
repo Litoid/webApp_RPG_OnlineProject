@@ -19,9 +19,26 @@ export const ENTITY_ANIM_STATE = {
   HIT: 3,
   DEAD: 4,
   ATTACK: 5,
+  DASH: 6,
+  JUMP: 7,
+  SIDE_JUMP: 8,
+  KNOCKBACK: 9,
+  KNOCKDOWN: 10,
 } as const;
 
 export type EntityAnimState = (typeof ENTITY_ANIM_STATE)[keyof typeof ENTITY_ANIM_STATE];
+
+// ===== SOCIAL ACTIONS =====
+export const SOCIAL_ACTION = {
+  DUEL_REQ: 1,
+  DUEL_ACCEPT: 2,
+  DUEL_DECLINE: 3,
+  TRADE_REQ: 4,
+  FRIEND_REQ: 5,
+  DM: 6,
+} as const;
+
+export type SocialActionType = (typeof SOCIAL_ACTION)[keyof typeof SOCIAL_ACTION];
 
 export const ENTITY_FLAG_BITS = {
   DIR_MASK: 0x07,

@@ -118,7 +118,6 @@ export class PartyAndDungeonHud {
 
   private updateDungeon(): void {
     const mapId = this.store.currentMapId;
-    const inTown = mapId === MAP_ID.STARHAVEN_BASE || mapId === MAP_ID.NEBULA_OUTPOST;
     const inVault = mapId === MAP_ID.VOID_VAULT;
     const diff = this.store.difficulty;
     const mask = this.store.unlockedDoorsMask;
@@ -129,11 +128,12 @@ export class PartyAndDungeonHud {
     if (sig === this.lastDungeonSig) return;
     this.lastDungeonSig = sig;
 
-    this.diffBarEl.classList.toggle('ro-hidden', !inTown && !inVault);
+    // Difficulty switcher removed from HUD — lives in CharCreateModal & Settings (Town)
+    this.diffBarEl.classList.add('ro-hidden');
     for (let i = 0; i < this.diffBtns.length; i++) {
       const btn = this.diffBtns[i]!;
       btn.className = i === diff ? `p4-diff-btn is-active-${i}` : 'p4-diff-btn';
-      btn.disabled = inVault;
+      btn.disabled = true;
     }
 
     this.vaultChipEl.classList.toggle('ro-hidden', !inVault);
@@ -141,7 +141,7 @@ export class PartyAndDungeonHud {
     const d1 = (mask & VAULT_DOOR_BIT.SOUTH_DOOR) !== 0 ? 'Open' : 'Sealed';
     const d2 = (mask & VAULT_DOOR_BIT.SANCTUM_DOOR) !== 0 ? 'Open' : 'Sealed';
     const diffLabel = getDifficultySpec(diff).label;
-    this.vaultTextEl.textContent = `${diffLabel} · R1: ${r0} (${d1}) | R2: ${r1} (${d2}) | Boss`;
+    this.vaultTextEl.textContent = `${diffLabel} · R1:${r0} (${d1}) · R2:${r1} (${d2}) · Boss`;
     this.eliteBadgeEl.classList.toggle('ro-hidden', elite === 0);
   }
 

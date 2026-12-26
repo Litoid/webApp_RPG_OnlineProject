@@ -1,5 +1,5 @@
 // made by alienGraphs | client/src/ui/SocialAndModals.ts
-import { EMOTE_ID, MAP_ID, MAP_TABLE } from '@rpg/shared';
+import { DIFFICULTY_MODE, EMOTE_ID, MAP_ID, MAP_TABLE, getDifficultySpec } from '@rpg/shared';
 
 export interface SocialModalActions {
   onSendChatEmote: (emoteId: number, text: string) => void;
@@ -8,6 +8,9 @@ export interface SocialModalActions {
   onSetVolume: (vol: number) => void;
   onToggleMute: () => boolean | void;
   onTestGhostIdle: () => void;
+  onSetDifficulty?: (difficulty: number) => void;
+  getDifficulty?: () => number;
+  isInTown?: () => boolean;
 }
 
 const EMOTES = [
@@ -27,6 +30,9 @@ export class SocialAndModals {
   readonly toastEl: HTMLDivElement;
   private readonly actions: SocialModalActions;
   private muteBtn!: HTMLButtonElement;
+  private diffWrap!: HTMLDivElement;
+  private diffHint!: HTMLDivElement;
+  private diffBtns: HTMLButtonElement[] = [];
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private muted = false;
 
@@ -48,7 +54,23 @@ export class SocialAndModals {
   }
 
   toggleSettings(): void {
+    const opening = this.settingsEl.classList.contains('ro-hidden');
     this.settingsEl.classList.toggle('ro-hidden');
+    if (opening) this.syncDifficultyUi();
+  }
+
+  syncDifficultyUi(): void {
+    if (!this.diffWrap) return;
+    const inTown = this.actions.isInTown?.() ?? false;
+    const curDiff = this.actions.getDifficulty?.() ?? 0;
+    for (let i = 0; i < this.diffBtns.length; i++) {
+      const btn = this.diffBtns[i]!;
+      btn.disabled = !inTown;
+      btn.className = i === curDiff ? `p4-diff-btn is-active-${i}` : 'p4-diff-btn';
+    }
+    this.diffHint.textContent = inTown
+      ? 'Available in Starhaven Base'
+      : 'Return to Starhaven Base to change difficulty';
   }
 
   closeAll(): boolean {
@@ -189,6 +211,33 @@ export class SocialAndModals {
       this.setMuted(typeof res === 'boolean' ? res : !this.muted);
     });
 
+    // Difficulty selector (enabled only in Starhaven Base)
+    this.diffWrap = document.createElement('div');
+    this.diffWrap.className = 'spark-settings-diff';
+    const dTitle = document.createElement('div');
+    dTitle.className = 'p4-field-lbl';
+    dTitle.textContent = 'World Difficulty';
+    const dBar = document.createElement('div');
+    dBar.className = 'p4-diff-bar';
+    const modes = [DIFFICULTY_MODE.NORMAL, DIFFICULTY_MODE.NIGHTMARE, DIFFICULTY_MODE.HELL];
+    for (let i = 0; i < modes.length; i++) {
+      const m = modes[i]!;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'p4-diff-btn';
+      btn.textContent = getDifficultySpec(m).label;
+      btn.addEventListener('click', () => {
+        if (!this.actions.isInTown?.()) return;
+        this.actions.onSetDifficulty?.(m);
+        this.syncDifficultyUi();
+      });
+      this.diffBtns.push(btn);
+      dBar.appendChild(btn);
+    }
+    this.diffHint = document.createElement('div');
+    this.diffHint.className = 'spark-diff-hint';
+    this.diffWrap.append(dTitle, dBar, this.diffHint);
+
     const ghostBtn = document.createElement('button');
     ghostBtn.id = 'btn-test-ghost';
     ghostBtn.type = 'button';
@@ -199,7 +248,7 @@ export class SocialAndModals {
       this.actions.onTestGhostIdle();
     });
 
-    body.append(volLbl, slider, this.muteBtn, ghostBtn);
+    body.append(volLbl, slider, this.muteBtn, this.diffWrap, ghostBtn);
     win.append(hdr, body);
     return win;
   }

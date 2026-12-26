@@ -44,6 +44,7 @@ export interface LoadedProgressionFields {
   hairStyle?: number;
   hairColor?: number;
   outfitPalette?: number;
+  gender?: number;
   charName?: string;
   difficulty?: number;
 }
@@ -85,6 +86,7 @@ export class PlayerProgression {
   readonly hairStyle: Uint8Array;
   readonly hairColor: Uint8Array;
   readonly outfitPalette: Uint8Array;
+  readonly gender: Uint8Array;
   readonly difficulty: Uint8Array;
   readonly charNames: string[];
 
@@ -117,6 +119,7 @@ export class PlayerProgression {
     this.hairStyle = new Uint8Array(capacity);
     this.hairColor = new Uint8Array(capacity);
     this.outfitPalette = new Uint8Array(capacity);
+    this.gender = new Uint8Array(capacity);
     this.difficulty = new Uint8Array(capacity);
     this.charNames = new Array<string>(capacity).fill('');
   }
@@ -134,7 +137,7 @@ export class PlayerProgression {
     this.gold[slot] = 0;
     this.charCreated[slot] = 0; this.charClass[slot] = 0;
     this.hairStyle[slot] = 0; this.hairColor[slot] = 0;
-    this.outfitPalette[slot] = 0; this.difficulty[slot] = 0;
+    this.outfitPalette[slot] = 0; this.gender[slot] = 0; this.difficulty[slot] = 0;
     this.charNames[slot] = '';
     const eqBase = slot * EQUIP_SLOT_COUNT;
     for (let i = 0; i < EQUIP_SLOT_COUNT; i++) { this.equipIds[eqBase + i] = 0; this.equipRarities[eqBase + i] = 0; }
@@ -148,8 +151,8 @@ export class PlayerProgression {
   }
 
   // ===== CHARACTER PROFILE =====
-  applyProfile(slot: number, classId: number, hairStyle: number, hairColor: number, outfitPalette: number, name: string): void {
-    applyCharacterCreation(this.pool, this, slot, classId, hairStyle, hairColor, outfitPalette, name);
+  applyProfile(slot: number, classId: number, hairStyle: number, hairColor: number, outfitPalette: number, name: string, gender: number = 0): void {
+    applyCharacterCreation(this.pool, this, slot, classId, hairStyle, hairColor, outfitPalette, name, gender);
   }
 
   buildProfilePacket(slot: number): S2CCharacterProfilePacket {
@@ -365,6 +368,7 @@ export class PlayerProgression {
     this.hairStyle[slot] = loaded.hairStyle ?? 0;
     this.hairColor[slot] = loaded.hairColor ?? 0;
     this.outfitPalette[slot] = loaded.outfitPalette ?? 0;
+    this.gender[slot] = loaded.gender ? 1 : 0;
     this.charNames[slot] = loaded.charName ?? '';
     this.difficulty[slot] = loaded.difficulty ?? 0;
   }

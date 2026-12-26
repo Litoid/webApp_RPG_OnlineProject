@@ -191,14 +191,14 @@ describe('Phase 2 Gameplay, Protocol & Sprite Direction Tests', () => {
 
   it('resolves all 8 sprite directions onto 5 unique base dirs with horizontal mirroring', () => {
     const expected = [
-      { baseDir5: 0, mirrorX: false },
-      { baseDir5: 1, mirrorX: false },
-      { baseDir5: 2, mirrorX: false },
-      { baseDir5: 3, mirrorX: false },
       { baseDir5: 4, mirrorX: false },
       { baseDir5: 3, mirrorX: true },
       { baseDir5: 2, mirrorX: true },
       { baseDir5: 1, mirrorX: true },
+      { baseDir5: 0, mirrorX: false },
+      { baseDir5: 1, mirrorX: false },
+      { baseDir5: 2, mirrorX: false },
+      { baseDir5: 3, mirrorX: false },
     ];
     for (let dir8 = 0; dir8 < 8; dir8++) {
       assert.deepEqual(resolveEightDirSpriteIndex(dir8), expected[dir8]);

@@ -241,6 +241,7 @@ export interface C2SCreateCharacterPacket {
   hairStyle: number;
   hairColor: number;
   outfitPalette: number;
+  gender?: number;
   name: string;
 }
 
@@ -253,12 +254,19 @@ export interface C2SPartyOpPacket {
   targetEntityId: number;
 }
 
+export interface C2SSocialOpPacket {
+  subOp: number;
+  targetEntityId: number;
+  text: string;
+}
+
 export interface S2CCharacterProfilePacket {
   created: number;
   classId: number;
   hairStyle: number;
   hairColor: number;
   outfitPalette: number;
+  gender?: number;
   difficulty: number;
   name: string;
 }
@@ -287,4 +295,12 @@ export interface S2CPartySyncPacket {
   partyId: number;
   leaderEntityId: number;
   members: PartyMemberEntry[];
+}
+
+export interface S2CSocialEventPacket {
+  subOp: number;
+  srcEntityId: number;
+  dstEntityId: number;
+  srcName: string;
+  text: string;
 }

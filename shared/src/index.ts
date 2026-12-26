@@ -68,6 +68,7 @@ export {
   ITEM_ID,
   MONSTER_ARCHETYPE,
   RARE_ITEM_THRESHOLD,
+  SOCIAL_ACTION,
   TELEGRAPH_COLOR,
   TELEGRAPH_SHAPE,
   isRareItem,
@@ -76,6 +77,7 @@ export {
   type EntityKind,
   type ItemId,
   type MonsterArchetype,
+  type SocialActionType,
   type TelegraphColor,
   type TelegraphShape,
 } from './constants/EntityTable.js';
@@ -103,7 +105,9 @@ export {
   ITEM_CATALOG,
   ITEM_KIND,
   ITEM_RARITY,
+  canClassEquipItem,
   computeItemEffectiveStats,
+  getItemClassLabel,
   getItemDef,
   getRarityMultiplier,
   isRangedWeaponItem,
@@ -141,6 +145,7 @@ export {
 // ===== PHASE 4 CHARACTER & DUNGEON TABLES =====
 export {
   CHAR_CLASS,
+  CHAR_GENDER,
   CLASS_SPECS,
   HAIR_COLOR_COUNT,
   HAIR_COLOR_SPECS,
@@ -152,6 +157,7 @@ export {
   packPlayerAppearance,
   unpackPlayerAppearance,
   type CharClassId,
+  type CharGender,
   type ClassSpec,
   type HairColorSpec,
   type OutfitPaletteSpec,
@@ -316,6 +322,7 @@ export type {
   C2SInteractPacket,
   C2SPartyOpPacket,
   C2SSetDifficultyPacket,
+  C2SSocialOpPacket,
   C2SSpellbookOpPacket,
   C2SUseItemPacket,
   C2SWarpDashPacket,
@@ -327,6 +334,7 @@ export type {
   S2CMapChangePacket,
   S2CPartySyncPacket,
   S2CProgressionSyncPacket,
+  S2CSocialEventPacket,
   S2CTelegraphPacket,
 } from './protocol/PacketStructs.js';
 
@@ -334,15 +342,19 @@ export {
   decodeC2SCreateCharacter,
   decodeC2SPartyOp,
   decodeC2SSetDifficulty,
+  decodeC2SSocialOp,
   decodeS2CCharacterProfile,
   decodeS2CDungeonState,
   decodeS2CPartySync,
+  decodeS2CSocialEvent,
   encodeC2SCreateCharacter,
   encodeC2SPartyOp,
   encodeC2SSetDifficulty,
+  encodeC2SSocialOp,
   encodeS2CCharacterProfile,
   encodeS2CDungeonState,
   encodeS2CPartySync,
+  encodeS2CSocialEvent,
 } from './protocol/Phase4Codecs.js';
 
 export {

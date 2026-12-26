@@ -12,6 +12,7 @@ import {
   decodeC2SInteract,
   decodeC2SPartyOp,
   decodeC2SSetDifficulty,
+  decodeC2SSocialOp,
   decodeC2SSpellbookOp,
   decodeC2SUseItem,
   decodeC2SWarpDash,
@@ -21,6 +22,7 @@ import {
 import type { FirestoreWriteCoalescer } from '../persistence/FirestoreWriteCoalescer.js';
 import type { CombatCallbacks, CombatSystem } from '../world/CombatSystem.js';
 import type { DropPool } from '../world/DropPool.js';
+import type { DuelSocialManager } from '../world/DuelSocialManager.js';
 import type { DungeonController } from '../world/DungeonController.js';
 import type { MonsterPool } from '../world/MonsterPool.js';
 import type { PartyManager } from '../world/PartyManager.js';
@@ -42,6 +44,7 @@ export class WsActionHandler {
   private readonly persistence: FirestoreWriteCoalescer;
   private readonly dungeon: DungeonController;
   private readonly parties: PartyManager;
+  private readonly duels: DuelSocialManager | undefined;
 
   constructor(
     players: PlayerPool,
@@ -55,6 +58,7 @@ export class WsActionHandler {
     persistence: FirestoreWriteCoalescer,
     dungeon: DungeonController,
     parties: PartyManager,
+    duels?: DuelSocialManager,
   ) {
     this.players = players;
     this.monsters = monsters;
@@ -67,24 +71,32 @@ export class WsActionHandler {
     this.persistence = persistence;
     this.dungeon = dungeon;
     this.parties = parties;
+    this.duels = duels;
   }
 
   handleOpcode(opcode: number, slotIndex: number, data: Uint8Array, currentTick: number): boolean {
     if (opcode === C2S_OP.CREATE_CHARACTER) {
       const pkt = decodeC2SCreateCharacter(data);
       if (pkt !== null) {
-        this.players.prog.applyProfile(slotIndex, pkt.classId, pkt.hairStyle, pkt.hairColor, pkt.outfitPalette, pkt.name);
+        this.players.prog.applyProfile(slotIndex, pkt.classId, pkt.hairStyle, pkt.hairColor, pkt.outfitPalette, pkt.name, pkt.gender);
+        this.players.dead[slotIndex] = 0;
+        this.players.hp[slotIndex] = Math.max(1, this.players.hp[slotIndex] ?? 1);
         this.persistence.markDirty(slotIndex);
         this.sender.sendCharacterProfile(slotIndex);
         this.sender.sendProgressionSync(slotIndex, currentTick);
         this.sender.sendVitalsSyncForSlot(slotIndex);
         this.sender.sendInventorySync(slotIndex);
+        this.snapshots.rebuildSpatialGrid(currentTick);
+        this.snapshots.sendFullSnapshot(slotIndex, currentTick);
       }
       return true;
     }
     if (opcode === C2S_OP.SET_DIFFICULTY) {
       const pkt = decodeC2SSetDifficulty(data);
       if (pkt !== null) {
+        const inTown = (this.players.prog.mapId[slotIndex] ?? 0) === MAP_ID.STARHAVEN_BASE;
+        const uncreated = (this.players.prog.charCreated[slotIndex] ?? 0) === 0;
+        if (!inTown && !uncreated) return true;
         this.dungeon.applyDifficulty(pkt.difficulty, this.monsters, true);
         this.players.prog.difficulty[slotIndex] = this.dungeon.getDifficulty();
         this.persistence.markDirty(slotIndex);
@@ -102,6 +114,13 @@ export class WsActionHandler {
           const s = affected[i]!;
           this.sender.sendPartySync(s, this.parties.buildSyncPacket(s, this.players));
         }
+      }
+      return true;
+    }
+    if (opcode === C2S_OP.SOCIAL_OP) {
+      const pkt = decodeC2SSocialOp(data);
+      if (pkt !== null && this.duels !== undefined) {
+        this.duels.handleSocialOp(pkt.subOp, slotIndex, pkt.targetEntityId, pkt.text, this.players, this.sender);
       }
       return true;
     }
@@ -210,17 +229,29 @@ export class WsActionHandler {
     const dist = Math.hypot(dx, dy);
     if (dist < 0.5) return;
     const mapId = this.players.prog.mapId[slot] ?? MAP_ID.NEBULA_OUTPOST;
-    const step = dist > 4 ? 4 / dist : 1;
-    const nx = clampTile(Math.round(cx + dx * step));
-    const ny = clampTile(Math.round(cy + dy * step));
-    if (this.dungeon.isBlocked(mapId, nx, ny)) return;
+    const maxSteps = Math.min(5, Math.max(1, Math.round(dist)));
+    let nx = cx;
+    let ny = cy;
+    for (let s = 1; s <= maxSteps; s++) {
+      const frac = Math.min(1, s / dist);
+      const sx = clampTile(Math.round(cx + dx * frac));
+      const sy = clampTile(Math.round(cy + dy * frac));
+      if (this.dungeon.isBlocked(mapId, sx, sy)) break;
+      nx = sx;
+      ny = sy;
+    }
+    this.players.facing[slot] = computeFacingDirection(dx, dy);
+    if (nx === cx && ny === cy) {
+      this.players.dirtyMask[slot] = 1;
+      return;
+    }
     this.players.tx[slot] = nx;
     this.players.ty[slot] = ny;
     this.players.targetTx[slot] = nx;
     this.players.targetTy[slot] = ny;
-    this.players.facing[slot] = computeFacingDirection(nx - cx, ny - cy);
     this.players.castCompleteTick[slot] = 0;
-    this.players.animState[slot] = ENTITY_ANIM_STATE.IDLE;
+    this.players.animState[slot] = ENTITY_ANIM_STATE.DASH;
+    this.players.animUntilTick[slot] = (currentTick + 4) >>> 0;
     this.players.wakeGraceUntilTick[slot] = (currentTick + 5) >>> 0;
     this.players.prog.warpReadyTick[slot] = (currentTick + WARP_DASH_COOLDOWN_TICKS) >>> 0;
     this.players.dirtyMask[slot] = 1;

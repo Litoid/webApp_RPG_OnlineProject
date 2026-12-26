@@ -14,7 +14,9 @@ import { SpritePaletteSwapCache, sliceSpriteGrid } from './SpritePaletteSwap.js'
 // ===== MANIFEST KEYS =====
 export type ManifestKey =
   | 'player_magi_fighter'
+  | 'player_magi_fighter_f'
   | 'player_magick_archer'
+  | 'player_magick_archer_m'
   | 'boss_void_weaver'
   | 'monster_crawler'
   | 'monster_gunner'
@@ -25,7 +27,9 @@ export type ManifestKey =
   | 'npc_kafra'
   | 'npc_stylist'
   | 'portrait_magi_fighter'
+  | 'portrait_magi_fighter_f'
   | 'portrait_magick_archer'
+  | 'portrait_magick_archer_m'
   | 'skill_icons'
   | 'player_novice'
   | 'monster_drops'
@@ -109,7 +113,12 @@ export class AssetManifest {
           this.spellIconDataUrls.set(i + 1, cell.toDataURL('image/png'));
         }
       }
-    } else if (key === 'player_magi_fighter' || key === 'player_magick_archer') {
+    } else if (
+      key === 'player_magi_fighter' ||
+      key === 'player_magi_fighter_f' ||
+      key === 'player_magick_archer' ||
+      key === 'player_magick_archer_m'
+    ) {
       this.playerPaletteCache.clear();
     }
   }
@@ -123,10 +132,19 @@ export class AssetManifest {
     baseDir5: BaseDir5,
     animState: number,
     frameIdx: number,
+    gender = 0,
   ): SpriteSource {
-    const key: ManifestKey =
-      classId === CHAR_CLASS.MAGICK_ARCHER ? 'player_magick_archer' : 'player_magi_fighter';
-    const sheet = this.overrides.get(key);
+    const isArcher = classId === CHAR_CLASS.MAGICK_ARCHER;
+    const isFemale = gender === 1;
+    const key: ManifestKey = isArcher
+      ? isFemale
+        ? 'player_magick_archer'
+        : 'player_magick_archer_m'
+      : isFemale
+        ? 'player_magi_fighter_f'
+        : 'player_magi_fighter';
+    const fallbackKey: ManifestKey = isArcher ? 'player_magick_archer' : 'player_magi_fighter';
+    const sheet = this.overrides.get(key) ?? this.overrides.get(fallbackKey);
     if (!sheet) {
       return this.procedural.getPlayerFrame(baseDir5, animState, frameIdx);
     }
@@ -136,6 +154,7 @@ export class AssetManifest {
       hairStyle,
       hairColor,
       outfitPalette,
+      isFemale ? 1 : 0,
     );
     const cellIdx = resolvePlayerCellIndex(baseDir5, animState, frameIdx);
     return frames[cellIdx] ?? frames[0] ?? sheet;
@@ -157,6 +176,7 @@ export class AssetManifest {
         baseDir5,
         animState,
         frameIdx,
+        0,
       );
     }
     const ov = this.overrides.get('player_novice');
@@ -281,10 +301,22 @@ export class AssetManifest {
     return this.overrideUrls.get(key) ?? this.procedural.getSkillDataUrl(slotId);
   }
 
-  getPortraitUrl(mood: PortraitMood = 'normal', classId: number = CHAR_CLASS.MAGI_FIGHTER): string {
-    const key: ManifestKey =
-      classId === CHAR_CLASS.MAGICK_ARCHER ? 'portrait_magick_archer' : 'portrait_magi_fighter';
-    const url = this.overrideUrls.get(key);
+  getPortraitUrl(
+    mood: PortraitMood = 'normal',
+    classId: number = CHAR_CLASS.MAGI_FIGHTER,
+    gender = 0,
+  ): string {
+    const isArcher = classId === CHAR_CLASS.MAGICK_ARCHER;
+    const isFemale = gender === 1;
+    const key: ManifestKey = isArcher
+      ? isFemale
+        ? 'portrait_magick_archer'
+        : 'portrait_magick_archer_m'
+      : isFemale
+        ? 'portrait_magi_fighter_f'
+        : 'portrait_magi_fighter';
+    const fallbackKey: ManifestKey = isArcher ? 'portrait_magick_archer' : 'portrait_magi_fighter';
+    const url = this.overrideUrls.get(key) ?? this.overrideUrls.get(fallbackKey);
     if (url) return url;
     return this.sparkArt.getPortraitUrl(mood);
   }
@@ -301,8 +333,8 @@ export class AssetManifest {
     return this.sparkArt.getItemIconUrl(itemId);
   }
 
-  getEmoteCanvas(emoteId: number): HTMLCanvasElement {
-    return this.sparkArt.getEmoteCanvas(emoteId);
+  getEmoteCanvas(emoteId: number, nowMs = 0): HTMLCanvasElement {
+    return this.sparkArt.getEmoteCanvas(emoteId, nowMs);
   }
 }
 

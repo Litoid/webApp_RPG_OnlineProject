@@ -1,5 +1,5 @@
 // made by alienGraphs | client/src/ui/HudController.ts
-import type { SessionStateCode, SkillSlotId } from '@rpg/shared';
+import { MAP_ID, type SessionStateCode, type SkillSlotId } from '@rpg/shared';
 import type { SkillHotkeyBar } from '../input/SkillHotkeyBar.js';
 import type { WorldStateStore } from '../net/WorldStateStore.js';
 import type { NetTelemetry } from '../net/WsTransportTypes.js';
@@ -23,6 +23,9 @@ export interface HudCallbacks {
   onRequestRespawn: () => void;
   onTriggerDash?: () => void;
   onTriggerSpellSlot?: (hotbarSlot: number, spellId: number) => void;
+  onAimScreenPos?: (clientX: number, clientY: number, spellId: number) => void;
+  onAimReleaseCast?: (hotbarSlot: number, spellId: number, clientX: number, clientY: number) => void;
+  onAimCancel?: () => void;
   onUseItem?: (invSlot: number, action: number) => void;
   onUsePotion?: (itemId: number) => void;
   onAllocStats?: (dStr: number, dAgi: number, dVit: number, dInt: number, dDex: number, dLuk: number) => void;
@@ -32,6 +35,8 @@ export interface HudCallbacks {
   onSetSavePoint?: () => void;
   onSendChatEmote?: (emoteId: number, text: string) => void;
   onSetVolume?: (vol: number) => void;
+  onSetDifficulty?: (difficulty: number) => void;
+  onToggleFullscreen?: () => void;
   onToggleBgm?: () => boolean | void;
 }
 
@@ -77,6 +82,7 @@ export class HudController {
       onToggleSpellbook: () => this.toggleSpellbook(),
       onToggleEmotes: () => this.toggleEmotes(),
       onToggleSettings: () => this.toggleSettings(),
+      onToggleFullscreen: () => this.callbacks.onToggleFullscreen?.(),
       onToggleBgm: () => {
         const res = this.callbacks.onToggleBgm?.();
         if (typeof res === 'boolean') this.setBgmMuted(res);
@@ -93,6 +99,9 @@ export class HudController {
           this.callbacks.onTriggerSkill ? this.callbacks.onTriggerSkill(fallbackSlot) : this.hotkeys.triggerSlot(fallbackSlot);
         }
       },
+      onAimScreenPos: (cx, cy, spellId) => this.callbacks.onAimScreenPos?.(cx, cy, spellId),
+      onAimReleaseCast: (slot, spellId, cx, cy) => this.callbacks.onAimReleaseCast?.(slot, spellId, cx, cy),
+      onAimCancel: () => this.callbacks.onAimCancel?.(),
       onDropSpellOnHotbar: (slot, spellId) => this.callbacks.onSpellbookOp?.(1, spellId, slot),
       onUsePotion: (itemId) => {
         if (this.callbacks.onUsePotion) {
@@ -118,6 +127,9 @@ export class HudController {
       onWarpSelect: (mapId) => this.callbacks.onWarpSelect?.(mapId),
       onSetSavePoint: () => this.callbacks.onSetSavePoint?.(),
       onSetVolume: (vol) => this.callbacks.onSetVolume?.(vol),
+      onSetDifficulty: (difficulty) => this.callbacks.onSetDifficulty?.(difficulty),
+      getDifficulty: () => this.store.difficulty,
+      isInTown: () => this.store.currentMapId === MAP_ID.STARHAVEN_BASE,
       onToggleMute: () => {
         const res = this.callbacks.onToggleMute();
         this.setMuted(typeof res === 'boolean' ? res : !this.muted);
@@ -126,11 +138,29 @@ export class HudController {
       onTestGhostIdle: () => this.callbacks.onTestGhostIdle(),
     });
     this.log = buildLogWindow();
-    this.log.root.querySelector('.ro-monitor-row')?.addEventListener('click', () => this.toggleLog());
+    const monRow = this.log.root.querySelector('.ro-monitor-row');
+    if (monRow) {
+      const chatBtn = document.createElement('button');
+      chatBtn.type = 'button';
+      chatBtn.className = 'ro-log-toggle-btn';
+      chatBtn.textContent = '💬';
+      chatBtn.title = 'Toggle Chat / Log';
+      chatBtn.setAttribute('aria-label', 'Toggle Chat Log');
+      chatBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.toggleLog();
+      });
+      monRow.appendChild(chatBtn);
+      monRow.addEventListener('click', () => this.toggleLog());
+    }
+    // Start chat log collapsed on compact mobile viewports so it never overlaps joystick/hotbar
+    const isCompact = typeof window !== 'undefined' && (window.innerWidth <= 720 || window.innerHeight <= 520);
+    if (isCompact) this.log.bodyEl.classList.add('ro-hidden');
 
     rootEl.append(
       this.topLeft.root,
       this.minimap.root,
+      this.hotbar.cancelEl,
       this.hotbar.root,
       this.log.root,
       this.statsWin.root,
@@ -160,32 +190,13 @@ export class HudController {
     if (!closedAny) this.toggleSettings();
   }
 
-  setArtProvider(art: SparkArtProvider): void {
-    this.art = art;
-    this.applyArtProvider();
-  }
-
-  setPlayerName(name: string): void {
-    this.topLeft?.setPlayerName(name);
-  }
-
-  setItemIcons(icons: Record<number, string>): void {
-    this.itemIcons = { ...icons };
-    this.applyArtProvider();
-  }
-
-  setMuted(muted: boolean): void {
-    this.muted = muted;
-    this.social?.setMuted(muted);
-  }
-
-  setBgmMuted(muted: boolean): void {
-    this.topLeft?.setBgmMuted(muted);
-  }
-
-  setSessionState(state: SessionStateCode): void {
-    this.topLeft?.setSessionState(state);
-  }
+  setArtProvider(art: SparkArtProvider): void { this.art = art; this.applyArtProvider(); }
+  setPlayerName(name: string): void { this.topLeft?.setPlayerName(name); }
+  setItemIcons(icons: Record<number, string>): void { this.itemIcons = { ...icons }; this.applyArtProvider(); }
+  setMuted(muted: boolean): void { this.muted = muted; this.social?.setMuted(muted); }
+  setBgmMuted(muted: boolean): void { this.topLeft?.setBgmMuted(muted); }
+  setFullscreenActive(active: boolean): void { this.topLeft?.setFullscreenActive(active); }
+  setSessionState(state: SessionStateCode): void { this.topLeft?.setSessionState(state); }
 
   private closeOtherCenterModals(except: HTMLElement | undefined): void {
     const wins = [this.invWin?.root, this.statsWin?.root, this.spellWin?.root, this.social?.settingsEl, this.social?.warpEl];
@@ -196,24 +207,20 @@ export class HudController {
   }
 
   toggleInventory(): void {
-    const opening = this.invWin?.root.classList.contains('ro-hidden');
-    if (opening) this.closeOtherCenterModals(this.invWin?.root);
+    if (this.invWin?.root.classList.contains('ro-hidden')) this.closeOtherCenterModals(this.invWin?.root);
     this.invWin?.toggle();
   }
   toggleStats(): void {
-    const opening = this.statsWin?.root.classList.contains('ro-hidden');
-    if (opening) this.closeOtherCenterModals(this.statsWin?.root);
+    if (this.statsWin?.root.classList.contains('ro-hidden')) this.closeOtherCenterModals(this.statsWin?.root);
     this.statsWin?.toggle();
   }
   toggleSpellbook(): void {
-    const opening = this.spellWin?.root.classList.contains('ro-hidden');
-    if (opening) this.closeOtherCenterModals(this.spellWin?.root);
+    if (this.spellWin?.root.classList.contains('ro-hidden')) this.closeOtherCenterModals(this.spellWin?.root);
     this.spellWin?.toggle();
   }
   toggleEmotes(): void { this.social?.toggleEmotes(); }
   toggleSettings(): void {
-    const opening = this.social?.settingsEl.classList.contains('ro-hidden');
-    if (opening) this.closeOtherCenterModals(this.social?.settingsEl);
+    if (this.social?.settingsEl.classList.contains('ro-hidden')) this.closeOtherCenterModals(this.social?.settingsEl);
     this.social?.toggleSettings();
   }
   toggleMinimap(): void { this.minimap?.toggleCollapse(); }
@@ -232,12 +239,12 @@ export class HudController {
     this.log.monitorDotEl.className = `ro-mon-dot ro-mon-${telemetry.stability.toLowerCase()}`;
     if (telemetry.stability === 'IDLE') {
       this.log.monitorTextEl.className = 'ro-mon-text ro-mon-text-idle';
-      this.log.monitorTextEl.textContent = `${safeFps}fps ${safeFrameMs}ms | 0p/s 0B/s · IDLE`;
+      this.log.monitorTextEl.textContent = `${safeFps}fps · IDLE`;
       return;
     }
     this.log.monitorTextEl.className = 'ro-mon-text';
     const pingLabel = telemetry.pingMs > 0 ? `${Math.round(telemetry.pingMs)}ms` : '--ms';
-    this.log.monitorTextEl.textContent = `${safeFps}fps ${safeFrameMs}ms | ${pingLabel} | ${telemetry.packetsPerSec}p/s ${telemetry.bytesPerSec}B/s`;
+    this.log.monitorTextEl.textContent = `${safeFps}fps ${safeFrameMs}ms | ${pingLabel} | ${telemetry.packetsPerSec}p/s`;
   }
 
   appendLog(message: string): void {
@@ -248,9 +255,7 @@ export class HudController {
     line.className = 'ro-log-line';
     line.textContent = message;
     this.log.bodyEl.appendChild(line);
-    while (this.log.bodyEl.childNodes.length > 40) {
-      this.log.bodyEl.firstChild?.remove();
-    }
+    while (this.log.bodyEl.childNodes.length > 40) this.log.bodyEl.firstChild?.remove();
     this.log.bodyEl.scrollTop = this.log.bodyEl.scrollHeight;
   }
 
