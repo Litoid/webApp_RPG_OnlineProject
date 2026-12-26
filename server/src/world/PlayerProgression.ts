@@ -1,5 +1,6 @@
 // made by alienGraphs | server/src/world/PlayerProgression.ts
 import {
+  CHAR_CLASS,
   DEFAULT_HOTBAR_SPELLS,
   EQUIP_SLOT,
   EQUIP_SLOT_COUNT,
@@ -9,12 +10,15 @@ import {
   SPELLBOOK_SPELLS,
   computeDerivedStats,
   expForNextLevel,
+  getClassSpec,
   getQuestStageSpec,
   type DerivedStats,
+  type S2CCharacterProfilePacket,
   type S2CProgressionSyncPacket,
 } from '@rpg/shared';
 import { applySpellbookOp, useOrEquipPlayerItem } from './PlayerItemOps.js';
 import type { PlayerPool } from './PlayerPool.js';
+import { applyCharacterCreation, buildCharacterProfilePacket } from './PlayerProfileOps.js';
 
 const SPELL_COUNT = SPELLBOOK_SPELLS.length;
 export const BASIC_ATTACK_COOLDOWN_TICKS = 4;
@@ -35,6 +39,13 @@ export interface LoadedProgressionFields {
   questStage?: number;
   questProgress?: number;
   gold?: number;
+  charCreated?: number;
+  charClass?: number;
+  hairStyle?: number;
+  hairColor?: number;
+  outfitPalette?: number;
+  charName?: string;
+  difficulty?: number;
 }
 
 export interface ItemActionResult {
@@ -69,6 +80,13 @@ export class PlayerProgression {
   readonly basicAttackReadyTick: Uint32Array;
   readonly chatReadyTick: Uint32Array;
   readonly gold: Uint32Array;
+  readonly charCreated: Uint8Array;
+  readonly charClass: Uint8Array;
+  readonly hairStyle: Uint8Array;
+  readonly hairColor: Uint8Array;
+  readonly outfitPalette: Uint8Array;
+  readonly difficulty: Uint8Array;
+  readonly charNames: string[];
 
   constructor(pool: PlayerPool, capacity: number) {
     this.pool = pool;
@@ -94,43 +112,48 @@ export class PlayerProgression {
     this.basicAttackReadyTick = new Uint32Array(capacity);
     this.chatReadyTick = new Uint32Array(capacity);
     this.gold = new Uint32Array(capacity);
+    this.charCreated = new Uint8Array(capacity);
+    this.charClass = new Uint8Array(capacity);
+    this.hairStyle = new Uint8Array(capacity);
+    this.hairColor = new Uint8Array(capacity);
+    this.outfitPalette = new Uint8Array(capacity);
+    this.difficulty = new Uint8Array(capacity);
+    this.charNames = new Array<string>(capacity).fill('');
   }
 
   // ===== LIFECYCLE =====
   resetSlot(slot: number): void {
     this.mapId[slot] = MAP_ID.NEBULA_OUTPOST;
     this.saveMapId[slot] = MAP_ID.STARHAVEN_BASE;
-    this.statPoints[slot] = 0;
-    this.skillPoints[slot] = 0;
-    this.str[slot] = 1;
-    this.agi[slot] = 1;
-    this.vit[slot] = 1;
-    this.int[slot] = 1;
-    this.dex[slot] = 1;
-    this.luk[slot] = 1;
-    this.questStage[slot] = 0;
-    this.questProgress[slot] = 0;
-    this.warpReadyTick[slot] = 0;
-    this.potionReadyTick[slot] = 0;
-    this.basicAttackReadyTick[slot] = 0;
-    this.chatReadyTick[slot] = 0;
+    this.statPoints[slot] = 0; this.skillPoints[slot] = 0;
+    this.str[slot] = 1; this.agi[slot] = 1; this.vit[slot] = 1;
+    this.int[slot] = 1; this.dex[slot] = 1; this.luk[slot] = 1;
+    this.questStage[slot] = 0; this.questProgress[slot] = 0;
+    this.warpReadyTick[slot] = 0; this.potionReadyTick[slot] = 0;
+    this.basicAttackReadyTick[slot] = 0; this.chatReadyTick[slot] = 0;
     this.gold[slot] = 0;
+    this.charCreated[slot] = 0; this.charClass[slot] = 0;
+    this.hairStyle[slot] = 0; this.hairColor[slot] = 0;
+    this.outfitPalette[slot] = 0; this.difficulty[slot] = 0;
+    this.charNames[slot] = '';
     const eqBase = slot * EQUIP_SLOT_COUNT;
-    for (let i = 0; i < EQUIP_SLOT_COUNT; i++) {
-      this.equipIds[eqBase + i] = 0;
-      this.equipRarities[eqBase + i] = 0;
-    }
+    for (let i = 0; i < EQUIP_SLOT_COUNT; i++) { this.equipIds[eqBase + i] = 0; this.equipRarities[eqBase + i] = 0; }
     const hbBase = slot * HOTBAR_SLOT_COUNT;
-    for (let i = 0; i < HOTBAR_SLOT_COUNT; i++) {
-      this.hotbar[hbBase + i] = DEFAULT_HOTBAR_SPELLS[i] ?? 0;
-    }
+    for (let i = 0; i < HOTBAR_SLOT_COUNT; i++) this.hotbar[hbBase + i] = DEFAULT_HOTBAR_SPELLS[i] ?? 0;
     const spBase = slot * SPELL_COUNT;
     for (let i = 0; i < SPELL_COUNT; i++) this.spellLevels[spBase + i] = 0;
-    this.spellLevels[spBase + 0] = 1;
-    this.spellLevels[spBase + 4] = 1;
-    this.spellLevels[spBase + 6] = 1;
+    this.spellLevels[spBase + 0] = 1; this.spellLevels[spBase + 4] = 1; this.spellLevels[spBase + 6] = 1;
     const invBase = slot * MAX_INVENTORY_SLOTS;
     for (let i = 0; i < MAX_INVENTORY_SLOTS; i++) this.invRarities[invBase + i] = 0;
+  }
+
+  // ===== CHARACTER PROFILE =====
+  applyProfile(slot: number, classId: number, hairStyle: number, hairColor: number, outfitPalette: number, name: string): void {
+    applyCharacterCreation(this.pool, this, slot, classId, hairStyle, hairColor, outfitPalette, name);
+  }
+
+  buildProfilePacket(slot: number): S2CCharacterProfilePacket {
+    return buildCharacterProfilePacket(this, slot);
   }
 
   // ===== GEAR & STATS =====
@@ -152,7 +175,7 @@ export class PlayerProgression {
   }
 
   getDerivedStats(slot: number): DerivedStats {
-    return computeDerivedStats(
+    const base = computeDerivedStats(
       this.pool.level[slot] ?? 1,
       {
         str: this.str[slot] ?? 1,
@@ -165,6 +188,14 @@ export class PlayerProgression {
       this.copyEquipIds(slot),
       this.copyEquipRarities(slot),
     );
+    const cls = this.charClass[slot] ?? CHAR_CLASS.UNCREATED;
+    if (cls === CHAR_CLASS.UNCREATED) return base;
+    const spec = getClassSpec(cls);
+    return {
+      ...base,
+      maxHp: base.maxHp + spec.bonusMaxHp,
+      critPct: Math.min(85, base.critPct + spec.bonusCritPct),
+    };
   }
 
   recalcDerivedStats(slot: number): DerivedStats {
@@ -329,5 +360,12 @@ export class PlayerProgression {
     this.questStage[slot] = loaded.questStage ?? 0;
     this.questProgress[slot] = loaded.questProgress ?? 0;
     this.gold[slot] = loaded.gold ?? 0;
+    this.charCreated[slot] = loaded.charCreated ?? 0;
+    this.charClass[slot] = loaded.charClass ?? 0;
+    this.hairStyle[slot] = loaded.hairStyle ?? 0;
+    this.hairColor[slot] = loaded.hairColor ?? 0;
+    this.outfitPalette[slot] = loaded.outfitPalette ?? 0;
+    this.charNames[slot] = loaded.charName ?? '';
+    this.difficulty[slot] = loaded.difficulty ?? 0;
   }
 }

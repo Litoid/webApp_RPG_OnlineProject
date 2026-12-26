@@ -9,7 +9,9 @@ import {
   type ICharacterPersistenceStore,
 } from '../persistence/FirestoreWriteCoalescer.js';
 import { DropPool } from '../world/DropPool.js';
+import { DungeonController } from '../world/DungeonController.js';
 import { MonsterPool } from '../world/MonsterPool.js';
+import { PartyManager } from '../world/PartyManager.js';
 import { PlayerPool } from '../world/PlayerPool.js';
 import { SpatialHashGrid } from '../world/SpatialHashGrid.js';
 import { TickLoop } from '../world/TickLoop.js';
@@ -28,6 +30,8 @@ export interface WorldRuntime {
   readonly drops: DropPool;
   readonly spatialGrid: SpatialHashGrid;
   readonly zones: WorldZoneManager;
+  readonly dungeon: DungeonController;
+  readonly parties: PartyManager;
   readonly persistence: FirestoreWriteCoalescer;
   readonly tickLoop: TickLoop;
   start(): Promise<number>;
@@ -59,6 +63,8 @@ export function createWorldRuntime(
   const drops = new DropPool();
   const spatialGrid = new SpatialHashGrid();
   const zones = new WorldZoneManager();
+  const dungeon = new DungeonController(monsters);
+  const parties = new PartyManager(config.maxActivePlayers);
   const persistence = new FirestoreWriteCoalescer(
     overrides?.persistenceStore ?? createDefaultPersistenceStore(),
     config.maxActivePlayers,
@@ -72,6 +78,7 @@ export function createWorldRuntime(
       (slot) => persistence.markDirty(slot),
       (slot) => gatewayRef?.sendVitalsSyncForSlot(slot),
       (slot) => monsters.clearAggroForPlayer(slot),
+      (mapId, tx, ty) => dungeon.isBlocked(mapId, tx, ty),
     );
     gatewayRef?.stepPortals(tickNumber);
     gatewayRef?.stepActiveCasts(tickNumber);
@@ -101,6 +108,8 @@ export function createWorldRuntime(
     drops,
     spatialGrid,
     zones,
+    dungeon,
+    parties,
     persistence,
     ghostCoordinator,
     getCurrentTick: () => tickLoop.getCurrentTick(),
@@ -117,6 +126,8 @@ export function createWorldRuntime(
     drops,
     spatialGrid,
     zones,
+    dungeon,
+    parties,
     persistence,
     tickLoop,
     start(): Promise<number> {

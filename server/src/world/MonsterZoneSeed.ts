@@ -27,16 +27,18 @@ const VAULT_COORDS: readonly [number, number, number][] = [
   [MONSTER_ARCHETYPE.GUNNER, 84, 70],
   [MONSTER_ARCHETYPE.HIVE_POD, 42, 54],
   [MONSTER_ARCHETYPE.HIVE_POD, 86, 54],
+  [MONSTER_ARCHETYPE.HELL_ELITE, 64, 64],
   [MONSTER_ARCHETYPE.CRAWLER, 54, 46],
   [MONSTER_ARCHETYPE.CRAWLER, 74, 46],
   [MONSTER_ARCHETYPE.GUNNER, 50, 36],
   [MONSTER_ARCHETYPE.GUNNER, 78, 36],
   [MONSTER_ARCHETYPE.CRAWLER, 64, 40],
+  [MONSTER_ARCHETYPE.HELL_ELITE, 58, 32],
   [MONSTER_ARCHETYPE.VOID_WEAVER, VOID_WEAVER_SANCTUM_TX, VOID_WEAVER_SANCTUM_TY],
 ];
 
 export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): void {
-  const voidStart = capacity >= 20 ? capacity - 12 : capacity;
+  const voidStart = capacity >= 22 ? capacity - 14 : capacity;
   const innerMin = SAFE_ZONE_MIN - 14;
   const innerMax = SAFE_ZONE_MAX + 14;
   for (let i = 0; i < voidStart; i++) {
@@ -87,19 +89,23 @@ export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): 
     const maxHp =
       arch === MONSTER_ARCHETYPE.VOID_WEAVER
         ? 1200
-        : arch === MONSTER_ARCHETYPE.HIVE_POD
-          ? 210
-          : arch === MONSTER_ARCHETYPE.GUNNER
-            ? 130
-            : 120;
+        : arch === MONSTER_ARCHETYPE.HELL_ELITE
+          ? 750
+          : arch === MONSTER_ARCHETYPE.HIVE_POD
+            ? 210
+            : arch === MONSTER_ARCHETYPE.GUNNER
+              ? 130
+              : 120;
     const dmg =
       arch === MONSTER_ARCHETYPE.VOID_WEAVER
         ? 34
-        : arch === MONSTER_ARCHETYPE.HIVE_POD
-          ? 22
-          : arch === MONSTER_ARCHETYPE.GUNNER
-            ? 20
-            : 18;
+        : arch === MONSTER_ARCHETYPE.HELL_ELITE
+          ? 30
+          : arch === MONSTER_ARCHETYPE.HIVE_POD
+            ? 22
+            : arch === MONSTER_ARCHETYPE.GUNNER
+              ? 20
+              : 18;
     initMonster(voidStart + k, MAP_ID.VOID_VAULT, arch, spec[1], spec[2], maxHp, dmg);
   }
 }

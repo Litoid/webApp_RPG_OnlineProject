@@ -17,6 +17,9 @@ export const C2S_OP = {
   INTERACT: 0x0d,
   WARP_DASH: 0x0e,
   CHAT_EMOTE: 0x0f,
+  CREATE_CHARACTER: 0x10,
+  SET_DIFFICULTY: 0x11,
+  PARTY_OP: 0x12,
 } as const;
 
 export type C2SOp = (typeof C2S_OP)[keyof typeof C2S_OP];
@@ -39,9 +42,23 @@ export const S2C_OP = {
   TELEGRAPH: 0x8e,
   CHAT_EMOTE: 0x8f,
   CHEST_OPEN: 0x90,
+  CHARACTER_PROFILE: 0x91,
+  DUNGEON_STATE: 0x92,
+  PARTY_SYNC: 0x93,
 } as const;
 
 export type S2COp = (typeof S2C_OP)[keyof typeof S2C_OP];
+
+// ===== PARTY SUB-OPCODES =====
+export const PARTY_SUBOP = {
+  CREATE: 1,
+  INVITE: 2,
+  ACCEPT: 3,
+  LEAVE: 4,
+  KICK: 5,
+} as const;
+
+export type PartySubOp = (typeof PARTY_SUBOP)[keyof typeof PARTY_SUBOP];
 
 // ===== PACKET BYTE SIZES =====
 export const PACKET_SIZE = {
@@ -62,6 +79,9 @@ export const PACKET_SIZE = {
   C2S_INTERACT_BYTES: 4,
   C2S_WARP_DASH_BYTES: 3,
   C2S_CHAT_EMOTE_HEADER_BYTES: 3,
+  C2S_CREATE_CHARACTER_HEADER_BYTES: 6,
+  C2S_SET_DIFFICULTY_BYTES: 2,
+  C2S_PARTY_OP_BYTES: 4,
   S2C_WELCOME_BYTES: 24,
   S2C_RENEW_ACK_BYTES: 9,
   S2C_SNAPSHOT_FULL_HEADER_BYTES: 7,
@@ -78,4 +98,7 @@ export const PACKET_SIZE = {
   S2C_TELEGRAPH_BYTES: 11,
   S2C_CHAT_EMOTE_HEADER_BYTES: 5,
   S2C_CHEST_OPEN_BYTES: 6,
+  S2C_CHARACTER_PROFILE_HEADER_BYTES: 8,
+  S2C_DUNGEON_STATE_BYTES: 8,
+  S2C_PARTY_SYNC_HEADER_BYTES: 8,
 } as const;

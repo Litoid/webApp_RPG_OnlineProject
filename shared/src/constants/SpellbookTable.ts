@@ -34,7 +34,7 @@ export interface SpellDef {
   readonly description: string;
 }
 
-// ===== 12 SPELLBOOK SPELLS =====
+// ===== 14 SPELLBOOK SPELLS =====
 export const SPELLBOOK_SPELLS: readonly SpellDef[] = [
   {
     spellId: 1,
@@ -227,6 +227,38 @@ export const SPELLBOOK_SPELLS: readonly SpellDef[] = [
     powerPerLevel: 14,
     offensive: 1,
     description: 'Rips open a pulsing void rift.',
+  },
+  {
+    spellId: 13,
+    name: 'Rune Slash',
+    element: SPELL_ELEMENT.FIRE,
+    targetMode: SKILL_TARGET_MODE.GROUND_TILE,
+    shape: TELEGRAPH_SHAPE.CONE,
+    rangeTiles: 3,
+    aoeRadiusTiles: 2,
+    castTicks: 2,
+    cooldownTicks: 12,
+    spCost: 12,
+    basePower: 44,
+    powerPerLevel: 14,
+    offensive: 1,
+    description: 'Magi Fighter blade cleave ignited with rune flame.',
+  },
+  {
+    spellId: 14,
+    name: 'Starlight Volley',
+    element: SPELL_ELEMENT.LIGHTNING,
+    targetMode: SKILL_TARGET_MODE.GROUND_TILE,
+    shape: TELEGRAPH_SHAPE.CONE,
+    rangeTiles: 9,
+    aoeRadiusTiles: 2,
+    castTicks: 2,
+    cooldownTicks: 14,
+    spCost: 14,
+    basePower: 42,
+    powerPerLevel: 13,
+    offensive: 1,
+    description: 'Magick Archer piercing cone of radiant star-bolts.',
   },
 ] as const;
 

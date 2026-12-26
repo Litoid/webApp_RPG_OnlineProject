@@ -32,6 +32,7 @@ export interface HudCallbacks {
   onSetSavePoint?: () => void;
   onSendChatEmote?: (emoteId: number, text: string) => void;
   onSetVolume?: (vol: number) => void;
+  onToggleBgm?: () => boolean | void;
 }
 
 // ===== HUD CONTROLLER (SPARK COORDINATOR) =====
@@ -76,6 +77,10 @@ export class HudController {
       onToggleSpellbook: () => this.toggleSpellbook(),
       onToggleEmotes: () => this.toggleEmotes(),
       onToggleSettings: () => this.toggleSettings(),
+      onToggleBgm: () => {
+        const res = this.callbacks.onToggleBgm?.();
+        if (typeof res === 'boolean') this.setBgmMuted(res);
+      },
     });
     this.minimap = new HudMinimap(this.store);
     this.hotbar = new HudHotbar(this.store, {
@@ -172,6 +177,10 @@ export class HudController {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.social?.setMuted(muted);
+  }
+
+  setBgmMuted(muted: boolean): void {
+    this.topLeft?.setBgmMuted(muted);
   }
 
   setSessionState(state: SessionStateCode): void {

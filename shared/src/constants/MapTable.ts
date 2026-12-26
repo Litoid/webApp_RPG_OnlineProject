@@ -13,6 +13,7 @@ export type MapId = (typeof MAP_ID)[keyof typeof MAP_ID];
 export const NPC_KIND = {
   HEALER: 1,
   KAFRA_WARP: 2,
+  STYLIST: 3,
 } as const;
 
 export type NpcKind = (typeof NPC_KIND)[keyof typeof NPC_KIND];
@@ -97,6 +98,14 @@ export const MAP_TABLE: readonly [MapSpec, MapSpec, MapSpec] = [
         ty: 62,
         npcKind: NPC_KIND.KAFRA_WARP,
         name: 'Kafra Warp Officer',
+      },
+      {
+        id: 3,
+        mapId: MAP_ID.STARHAVEN_BASE,
+        tx: 64,
+        ty: 58,
+        npcKind: NPC_KIND.STYLIST,
+        name: 'Stylist Lumina',
       },
     ],
     chests: [],

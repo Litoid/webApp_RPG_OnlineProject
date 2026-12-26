@@ -38,6 +38,13 @@ export type RenderStoreView = WorldStateStore & {
   readonly aimSpellId?: number;
   readonly openedChests?: Set<number>;
   readonly activeCastSpellName?: string;
+  readonly charClass?: number;
+  readonly hairStyle?: number;
+  readonly hairColor?: number;
+  readonly outfitPalette?: number;
+  readonly unlockedDoorsMask?: number;
+  readonly difficulty?: number;
+  readonly partyMembers?: readonly { readonly entityId: number }[];
 };
 
 export function getStoreMapId(store: RenderStoreView): number {

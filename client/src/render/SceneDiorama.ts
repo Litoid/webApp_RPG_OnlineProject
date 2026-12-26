@@ -13,6 +13,7 @@ const GATE_PILLARS: readonly TileCoord[] = [
   { tx: SAFE_ZONE_MAX, ty: SAFE_ZONE_MAX },
 ];
 
+// ===== TERRAIN DETAILS =====
 export function drawTerrainTileDetails(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -40,6 +41,7 @@ export function drawTerrainTileDetails(
   }
 }
 
+// ===== SAFE ZONE PILLARS =====
 export function drawSafeZonePillars(
   ctx: CanvasRenderingContext2D,
   proj: IsoProjection,
@@ -74,6 +76,76 @@ export function drawSafeZonePillars(
   }
 }
 
+// ===== VOID VAULT ENERGY DOOR ARCH =====
+export function drawVaultDoorBarrier(
+  ctx: CanvasRenderingContext2D,
+  proj: IsoProjection,
+  ty: number,
+  unlocked: boolean,
+  pt: ScreenPoint,
+  nowMs: number,
+): void {
+  const s = proj.getTileScale();
+  const pulse = 0.65 + 0.35 * Math.sin(nowMs * 0.008);
+  const left = proj.worldToScreen(60, ty, 0, pt);
+  const lx = left.x;
+  const ly = left.y;
+  const right = proj.worldToScreen(68, ty, 0, pt);
+  const rx = right.x;
+  const ry = right.y;
+
+  if (
+    Math.max(lx, rx) < -120 ||
+    Math.min(lx, rx) > proj.viewportW + 120 ||
+    Math.max(ly, ry) < -120 ||
+    Math.min(ly, ry) > proj.viewportH + 120
+  ) {
+    return;
+  }
+
+  ctx.save();
+  // Anchor archway pillars
+  const ph = s * 1.45;
+  const pw = Math.max(8, s * 0.34);
+  for (const [px, py] of [[lx, ly], [rx, ry]] as const) {
+    ctx.fillStyle = '#25293c';
+    ctx.fillRect(px - pw * 0.5, py - ph, pw, ph);
+    ctx.fillStyle = unlocked ? '#4ef0d0' : '#ff55aa';
+    ctx.fillRect(px - 2, py - ph * 0.8, 4, ph * 0.55);
+  }
+
+  if (!unlocked) {
+    // Sealed laser/rune energy barrier across tx 60..68
+    ctx.strokeStyle = `rgba(255, 72, 168, ${0.42 * pulse})`;
+    ctx.lineWidth = s * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly - ph * 0.45);
+    ctx.lineTo(rx, ry - ph * 0.45);
+    ctx.stroke();
+
+    for (let i = 0; i < 3; i++) {
+      const yOff = -ph * (0.2 + i * 0.26);
+      ctx.strokeStyle = `rgba(255, 196, 240, ${0.78 + 0.2 * Math.sin(nowMs * 0.012 + i)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly + yOff);
+      ctx.lineTo(rx, ry + yOff);
+      ctx.stroke();
+    }
+  } else {
+    // Opened cyan energy shimmer along floor threshold
+    ctx.strokeStyle = `rgba(88, 242, 255, ${0.35 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(rx, ry);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ===== TOWN FOUNTAIN =====
 export function drawPronteraFountain(
   ctx: CanvasRenderingContext2D,
   proj: IsoProjection,

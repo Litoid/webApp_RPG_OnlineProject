@@ -22,6 +22,7 @@ const HOTLOOP_CHECK_FILES = [
   'shared/src/protocol/Codecs.ts',
   'shared/src/protocol/S2CCodecs.ts',
   'shared/src/protocol/Phase3Codecs.ts',
+  'shared/src/protocol/Phase4Codecs.ts',
 ];
 const HOTLOOP_BANNED = [
   'JSON.parse',

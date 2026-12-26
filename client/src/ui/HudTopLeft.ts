@@ -1,5 +1,5 @@
 // made by alienGraphs | client/src/ui/HudTopLeft.ts
-import { SESSION_STATE, getQuestStageSpec, type SessionStateCode } from '@rpg/shared';
+import { SESSION_STATE, getClassSpec, getQuestStageSpec, type SessionStateCode } from '@rpg/shared';
 import type { WorldStateStore } from '../net/WorldStateStore.js';
 import {
   createBagIcon,
@@ -12,7 +12,7 @@ import {
 export type PortraitMood = 'normal' | 'combat' | 'hurt' | 'hit' | 'levelup' | 'dead';
 
 export interface SparkArtProvider {
-  getPortraitUrl?: (mood: PortraitMood) => string;
+  getPortraitUrl?: (mood: PortraitMood, classId?: number) => string;
   getSpellIconUrl?: (spellId: number) => string;
   getItemIconUrl?: (itemId: number) => string;
 }
@@ -23,6 +23,7 @@ export interface HudTopLeftActions {
   onToggleSpellbook: () => void;
   onToggleEmotes: () => void;
   onToggleSettings: () => void;
+  onToggleBgm?: () => void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -41,6 +42,8 @@ export class HudTopLeft {
   private xpArc!: SVGCircleElement;
   private lvBadgeEl!: HTMLDivElement;
   private nameEl!: HTMLSpanElement;
+  private classEl!: HTMLSpanElement;
+  private bgmBtn!: HTMLButtonElement;
   private sessionBadgeEl!: HTMLSpanElement;
   private hpFillEl!: HTMLDivElement;
   private hpTextEl!: HTMLSpanElement;
@@ -52,6 +55,7 @@ export class HudTopLeft {
   private questBodyEl!: HTMLDivElement;
   private questCollapsed = false;
   private lastMood: PortraitMood | '' = '';
+  private lastClassId = -1;
   private playerName = 'Novice';
 
   constructor(store: WorldStateStore, actions: HudTopLeftActions) {
@@ -71,6 +75,11 @@ export class HudTopLeft {
   setPlayerName(name: string): void {
     this.playerName = name;
     this.nameEl.textContent = name;
+  }
+
+  setBgmMuted(muted: boolean): void {
+    this.bgmBtn?.classList.toggle('is-muted', muted);
+    if (this.bgmBtn) this.bgmBtn.title = muted ? 'BGM Muted (Click to Enable)' : 'BGM Playing (Click to Mute)';
   }
 
   setSessionState(state: SessionStateCode): void {
@@ -93,6 +102,14 @@ export class HudTopLeft {
     const lv = this.store.selfLevel;
     this.lvBadgeEl.textContent = `${lv}`;
 
+    if (this.store.charName && this.store.charName !== this.playerName) {
+      this.playerName = this.store.charName;
+      this.nameEl.textContent = this.playerName;
+    }
+
+    const clsId = this.store.charClass > 0 ? this.store.charClass : 1;
+    this.classEl.textContent = getClassSpec(clsId).name;
+
     const xpPct = Math.max(0, Math.min(1, this.store.selfExp / Math.max(1, this.store.selfNextExp)));
     this.xpArc.setAttribute('stroke-dashoffset', `${XP_CIRC * (1 - xpPct)}`);
 
@@ -104,9 +121,10 @@ export class HudTopLeft {
     this.mpTextEl.textContent = `MP ${this.store.selfSp} / ${this.store.selfMaxSp}`;
 
     const mood = this.pickMood(nowMs);
-    if (mood !== this.lastMood) {
+    if (mood !== this.lastMood || clsId !== this.lastClassId) {
       this.lastMood = mood;
-      const url = this.art.getPortraitUrl?.(mood);
+      this.lastClassId = clsId;
+      const url = this.art.getPortraitUrl?.(mood, clsId);
       if (url) {
         this.portraitImg.src = url;
         this.portraitImg.classList.remove('ro-hidden');
@@ -181,13 +199,19 @@ export class HudTopLeft {
     vitals.className = 'spark-vitals-col';
     const nameRow = document.createElement('div');
     nameRow.className = 'spark-name-row';
+    const nameStack = document.createElement('div');
+    nameStack.style.cssText = 'display:flex;flex-direction:column;min-width:0;';
     this.nameEl = document.createElement('span');
     this.nameEl.className = 'spark-hero-name';
     this.nameEl.textContent = this.playerName;
+    this.classEl = document.createElement('span');
+    this.classEl.className = 'spark-class-sub';
+    this.classEl.textContent = 'Magi Fighter';
+    nameStack.append(this.nameEl, this.classEl);
     this.sessionBadgeEl = document.createElement('span');
     this.sessionBadgeEl.className = 'ro-badge';
     this.sessionBadgeEl.textContent = 'OFFLINE';
-    nameRow.append(this.nameEl, this.sessionBadgeEl);
+    nameRow.append(nameStack, this.sessionBadgeEl);
 
     const hpBar = this.makeBar('spark-bar-hp');
     this.hpFillEl = hpBar.fill;
@@ -198,12 +222,23 @@ export class HudTopLeft {
 
     const toggles = document.createElement('div');
     toggles.className = 'spark-toggle-row';
+    this.bgmBtn = document.createElement('button');
+    this.bgmBtn.id = 'btn-toggle-bgm';
+    this.bgmBtn.type = 'button';
+    this.bgmBtn.className = 'spark-round-btn spark-btn-bgm';
+    this.bgmBtn.title = 'BGM Playing (Click to Mute)';
+    this.bgmBtn.setAttribute('aria-label', 'Toggle Background Music');
+    this.bgmBtn.textContent = '♪';
+    this.bgmBtn.style.fontSize = '15px';
+    this.bgmBtn.style.fontWeight = '900';
+    this.bgmBtn.addEventListener('click', () => this.actions.onToggleBgm?.());
     toggles.append(
       this.makeToggleBtn('btn-toggle-inv', 'Bag (I)', 'spark-btn-bag', createBagIcon(16), this.actions.onToggleBag),
       this.makeToggleBtn('btn-toggle-stats', 'Stats (C)', 'spark-btn-stats', createStatsIcon(16), this.actions.onToggleStats),
       this.makeToggleBtn('btn-toggle-spells', 'Spellbook (K)', 'spark-btn-spells', createSpellbookIcon(16), this.actions.onToggleSpellbook),
       this.makeToggleBtn('btn-toggle-emote', 'Emotes (Enter)', 'spark-btn-emote', createEmoteIcon(16), this.actions.onToggleEmotes),
       this.makeToggleBtn('btn-toggle-settings', 'Settings (Esc)', 'spark-btn-settings', createSettingsIcon(16), this.actions.onToggleSettings),
+      this.bgmBtn,
     );
 
     vitals.append(nameRow, hpBar.bar, mpBar.bar, toggles);

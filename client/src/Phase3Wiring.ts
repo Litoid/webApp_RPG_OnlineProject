@@ -35,12 +35,13 @@ export interface Phase3ActionContext {
   hud: () => HudController | null;
   submitPlayerAction: (action: Readonly<QueuedPlayerAction>) => void;
   syncZoneAudio: () => void;
+  onStylistInteract?: () => void;
 }
 
 // ===== ART PROVIDER & ITEM ICONS =====
 export function buildArtProvider(assets: AssetManifest): SparkArtProvider {
   return {
-    getPortraitUrl: (mood) => assets.getPortraitUrl(mood),
+    getPortraitUrl: (mood, classId) => assets.getPortraitUrl(mood, classId),
     getSpellIconUrl: (spellId) => assets.getSpellIconUrl(spellId),
     getItemIconUrl: (itemId) => assets.getItemIconUrl(itemId),
   };
@@ -96,11 +97,11 @@ export function computeWasdTargetTile(store: WorldStateStore, dx: number, dy: nu
   const tx = clampTile(Math.round(store.selfTx + dx * 2));
   const ty = clampTile(Math.round(store.selfTy + dy * 2));
   if (tx === store.selfTx && ty === store.selfTy) return null;
-  if (store.currentMapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
+  if (store.currentMapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty, store.unlockedDoorsMask)) {
     const altX = clampTile(Math.round(store.selfTx + dx));
     const altY = clampTile(Math.round(store.selfTy + dy));
     if (altX === store.selfTx && altY === store.selfTy) return null;
-    if (isVaultWallTile(altX, altY)) return null;
+    if (isVaultWallTile(altX, altY, store.unlockedDoorsMask)) return null;
     return { tx: altX, ty: altY };
   }
   return { tx, ty };
@@ -196,10 +197,18 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
       });
       return;
     }
+    if (ev.entity.kind === ENTITY_KIND.PLAYER && ev.entity.entityId !== store.selfId) {
+      store.selectedTargetId = ev.entity.entityId;
+      hud?.showToast('Player targeted (use Party Invite)', 1600);
+      return;
+    }
     if (ev.entity.kind === ENTITY_KIND.NPC) {
       if (ev.entity.archetypeOrItemId === NPC_KIND.KAFRA_WARP) {
         sound.playNpcChime();
         hud?.openWarpModal();
+      } else if (ev.entity.archetypeOrItemId === NPC_KIND.STYLIST) {
+        sound.playNpcChime();
+        ctx.onStylistInteract?.();
       } else if (ev.entity.archetypeOrItemId === NPC_KIND.HEALER) {
         transport?.sendInteract(ev.entity.entityId, 0);
         sound.playNpcChime();
@@ -221,7 +230,7 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
     if (ev.entity.kind === ENTITY_KIND.MONSTER) {
       store.selectedTargetId = ev.entity.entityId;
       const ranged = isRangedWeaponItem(store.equipIds[0] ?? 0);
-      const maxRange = ranged ? 8 : 2;
+      const maxRange = ranged ? (store.charClass === 2 ? 10 : 8) : 2;
       if (dist <= maxRange) {
         transport?.sendBasicAttack(ev.entity.entityId);
         if (ranged) {

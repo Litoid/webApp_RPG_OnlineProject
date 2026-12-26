@@ -1,6 +1,6 @@
 // made by alienGraphs | shared/src/protocol/Phase3Codecs.ts
 import { EQUIP_SLOT_COUNT } from '../constants/ItemCatalog.js';
-import { HOTBAR_SLOT_COUNT, SPELLBOOK_SPELLS } from '../constants/SpellbookTable.js';
+import { HOTBAR_SLOT_COUNT } from '../constants/SpellbookTable.js';
 import { createBinaryView } from './BinaryView.js';
 import { C2S_OP, PACKET_SIZE, S2C_OP } from './PacketIds.js';
 import type {
@@ -18,7 +18,7 @@ import type {
   S2CTelegraphPacket,
 } from './PacketStructs.js';
 
-const SPELL_COUNT = SPELLBOOK_SPELLS.length;
+const SPELL_COUNT = 12;
 const MAX_CHAT_BYTES = 64;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

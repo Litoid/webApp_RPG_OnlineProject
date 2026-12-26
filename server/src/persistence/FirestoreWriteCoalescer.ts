@@ -39,6 +39,13 @@ export interface PersistedCharacterRecord {
   questStage?: number;
   questProgress?: number;
   gold?: number;
+  charCreated?: number;
+  charClass?: number;
+  hairStyle?: number;
+  hairColor?: number;
+  outfitPalette?: number;
+  charName?: string;
+  difficulty?: number;
 }
 
 export interface ICharacterPersistenceStore {
@@ -82,6 +89,13 @@ export function createDefaultCharacterRecord(uid: string, nowMs: number = Date.n
     questStage: 0,
     questProgress: 0,
     gold: 50,
+    charCreated: 0,
+    charClass: 0,
+    hairStyle: 0,
+    hairColor: 0,
+    outfitPalette: 0,
+    charName: '',
+    difficulty: 0,
   };
 }
 

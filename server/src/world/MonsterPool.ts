@@ -169,7 +169,8 @@ export class MonsterPool {
   }
 
   killMonster(idx: number, currentTick: number): void {
-    const isBoss = (this.archetype[idx] ?? 0) === MONSTER_ARCHETYPE.VOID_WEAVER;
+    const arch = this.archetype[idx] ?? 0;
+    const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE;
     this.alive[idx] = 0;
     this.hp[idx] = 0;
     this.animState[idx] = ENTITY_ANIM_STATE.DEAD;
@@ -243,11 +244,12 @@ export class MonsterPool {
           onTelegraph !== undefined &&
           (arch === MONSTER_ARCHETYPE.GUNNER ||
             arch === MONSTER_ARCHETYPE.VOID_WEAVER ||
+            arch === MONSTER_ARCHETYPE.HELL_ELITE ||
             arch === MONSTER_ARCHETYPE.HIVE_POD ||
             (arch === MONSTER_ARCHETYPE.CRAWLER && dist >= 2 && dist <= 4 && (currentTick % 3) === 0));
-        if (useTelegraph && dist <= (arch === MONSTER_ARCHETYPE.GUNNER || arch === MONSTER_ARCHETYPE.VOID_WEAVER ? GUNNER_RANGE_TILES : 4)) {
+        if (useTelegraph && dist <= (arch === MONSTER_ARCHETYPE.GUNNER || arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE ? GUNNER_RANGE_TILES : 4)) {
           const shape = arch === MONSTER_ARCHETYPE.GUNNER ? TELEGRAPH_SHAPE.LINE : TELEGRAPH_SHAPE.CIRCLE;
-          const radius = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 3 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 2 : 1;
+          const radius = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 3 : arch === MONSTER_ARCHETYPE.HELL_ELITE || arch === MONSTER_ARCHETYPE.HIVE_POD ? 2 : 1;
           this.teleShape[i] = shape;
           this.teleTx[i] = px;
           this.teleTy[i] = py;

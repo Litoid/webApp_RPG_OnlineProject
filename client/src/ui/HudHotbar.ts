@@ -67,17 +67,20 @@ export class HudHotbar {
       const spellId = this.store.hotbarSpells[i] ?? 0;
       const btn = this.spellBtns[i]!;
       const img = this.spellImgs[i]!;
+      const url = spellId > 0 ? this.art.getSpellIconUrl?.(spellId) : undefined;
       if (spellId !== this.lastSpellIds[i]) {
         this.lastSpellIds[i] = spellId;
         const def = getSpellById(spellId);
         btn.title = def ? `${i + 1} ${def.name} (${def.spCost} MP)` : `Slot ${i + 1}`;
-        const url = spellId > 0 ? this.art.getSpellIconUrl?.(spellId) : undefined;
         if (url) {
           img.src = url;
           img.classList.remove('ro-hidden');
         } else {
           img.classList.add('ro-hidden');
         }
+      } else if (url && img.getAttribute('src') !== url) {
+        img.src = url;
+        img.classList.remove('ro-hidden');
       }
       btn.classList.toggle('spark-hb-aim', spellId > 0 && this.store.aimSpellId === spellId);
       const spec = getSpellById(spellId);
@@ -154,7 +157,7 @@ export class HudHotbar {
         ev.preventDefault();
         const raw = ev.dataTransfer?.getData('text/plain') ?? '';
         const spellId = Number(raw);
-        if (spellId >= 1 && spellId <= 12) this.actions.onDropSpellOnHotbar(i, spellId);
+        if (spellId >= 1 && spellId <= 14) this.actions.onDropSpellOnHotbar(i, spellId);
       });
       this.spellBtns.push(btn);
       this.spellImgs.push(img);

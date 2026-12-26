@@ -82,6 +82,13 @@ export function toFirestoreFields(record: Readonly<PersistedCharacterRecord>): R
     questStage: { integerValue: String(Math.trunc(record.questStage ?? 0)) },
     questProgress: { integerValue: String(Math.trunc(record.questProgress ?? 0)) },
     gold: { integerValue: String(Math.trunc(record.gold ?? 0)) },
+    charCreated: { integerValue: String(Math.trunc(record.charCreated ?? 0)) },
+    charClass: { integerValue: String(Math.trunc(record.charClass ?? 0)) },
+    hairStyle: { integerValue: String(Math.trunc(record.hairStyle ?? 0)) },
+    hairColor: { integerValue: String(Math.trunc(record.hairColor ?? 0)) },
+    outfitPalette: { integerValue: String(Math.trunc(record.outfitPalette ?? 0)) },
+    charName: { stringValue: record.charName ?? '' },
+    difficulty: { integerValue: String(Math.trunc(record.difficulty ?? 0)) },
   };
 }
 
@@ -117,5 +124,12 @@ export function fromFirestoreDocument(uid: string, doc: FirestoreDocument): Pers
     questStage: readIntField(f, 'questStage', 0),
     questProgress: readIntField(f, 'questProgress', 0),
     gold: readIntField(f, 'gold', 50),
+    charCreated: readIntField(f, 'charCreated', 0),
+    charClass: readIntField(f, 'charClass', 0),
+    hairStyle: readIntField(f, 'hairStyle', 0),
+    hairColor: readIntField(f, 'hairColor', 0),
+    outfitPalette: readIntField(f, 'outfitPalette', 0),
+    charName: f.charName?.stringValue ?? '',
+    difficulty: readIntField(f, 'difficulty', 0),
   };
 }

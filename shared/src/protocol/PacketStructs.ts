@@ -234,3 +234,57 @@ export interface S2CChestOpenPacket {
   rarity: number;
   qty: number;
 }
+
+// ===== PHASE 4 C2S & S2C PACKETS =====
+export interface C2SCreateCharacterPacket {
+  classId: number;
+  hairStyle: number;
+  hairColor: number;
+  outfitPalette: number;
+  name: string;
+}
+
+export interface C2SSetDifficultyPacket {
+  difficulty: number;
+}
+
+export interface C2SPartyOpPacket {
+  subOp: number;
+  targetEntityId: number;
+}
+
+export interface S2CCharacterProfilePacket {
+  created: number;
+  classId: number;
+  hairStyle: number;
+  hairColor: number;
+  outfitPalette: number;
+  difficulty: number;
+  name: string;
+}
+
+export interface S2CDungeonStatePacket {
+  mapId: number;
+  difficulty: number;
+  roomIndex: number;
+  unlockedDoorMask: number;
+  enemiesRemaining: number;
+  bossesDefeated: number;
+  flags: number;
+}
+
+export interface PartyMemberEntry {
+  entityId: number;
+  classId: number;
+  level: number;
+  hp: number;
+  maxHp: number;
+  mapId: number;
+  name: string;
+}
+
+export interface S2CPartySyncPacket {
+  partyId: number;
+  leaderEntityId: number;
+  members: PartyMemberEntry[];
+}
