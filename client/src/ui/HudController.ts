@@ -7,14 +7,19 @@ import type { AssetManifest } from '../render/AssetManifest.js';
 import { DeathModal } from './DeathModal.js';
 import { HudHotbar } from './HudHotbar.js';
 import { HudMinimap } from './HudMinimap.js';
-import { HudTopLeft, type PortraitMood, type SparkArtProvider } from './HudTopLeft.js';
+import {
+  HudTopLeft,
+  type PortraitMood,
+  type PortraitReactionKind,
+  type SparkArtProvider,
+} from './HudTopLeft.js';
 import { buildLogWindow, type LogRefs } from './HudWindows.js';
 import { InventoryWindow } from './InventoryWindow.js';
 import { SocialAndModals } from './SocialAndModals.js';
 import { SpellbookWindow } from './SpellbookWindow.js';
 import { StatsWindow } from './StatsWindow.js';
 
-export type { PortraitMood, SparkArtProvider };
+export type { PortraitMood, PortraitReactionKind, SparkArtProvider };
 
 export interface HudCallbacks {
   onTriggerSkill: (slotId: SkillSlotId) => void;
@@ -34,7 +39,6 @@ export interface HudCallbacks {
   onSetVolume?: (vol: number) => void;
 }
 
-// ===== HUD CONTROLLER (SPARK COORDINATOR) =====
 export class HudController {
   private readonly store: WorldStateStore;
   private readonly hotkeys: SkillHotkeyBar;
@@ -160,23 +164,19 @@ export class HudController {
     this.applyArtProvider();
   }
 
-  setPlayerName(name: string): void {
-    this.topLeft?.setPlayerName(name);
+  setPlayerName(name: string): void { this.topLeft?.setPlayerName(name); }
+  showPortraitReaction(emoji: string, kind: PortraitReactionKind = 'emote', durationMs = 1350): void {
+    this.topLeft?.showReaction(emoji, kind, durationMs);
   }
-
   setItemIcons(icons: Record<number, string>): void {
     this.itemIcons = { ...icons };
     this.applyArtProvider();
   }
-
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.social?.setMuted(muted);
   }
-
-  setSessionState(state: SessionStateCode): void {
-    this.topLeft?.setSessionState(state);
-  }
+  setSessionState(state: SessionStateCode): void { this.topLeft?.setSessionState(state); }
 
   private closeOtherCenterModals(except: HTMLElement | undefined): void {
     const wins = [this.invWin?.root, this.statsWin?.root, this.spellWin?.root, this.social?.settingsEl, this.social?.warpEl];

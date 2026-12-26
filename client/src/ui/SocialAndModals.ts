@@ -19,7 +19,7 @@ const EMOTES = [
   { id: EMOTE_ID.GG, symbol: 'GG', label: 'GG' },
 ] as const;
 
-// ===== EMOTE WHEEL, KAFRA WARP, SETTINGS & TOAST =====
+// ===== EMOTE WHEEL, RELAY WARP, SETTINGS & TOAST =====
 export class SocialAndModals {
   readonly emoteEl: HTMLDivElement;
   readonly warpEl: HTMLDivElement;
@@ -39,17 +39,9 @@ export class SocialAndModals {
     this.toastEl.className = 'spark-toast ro-hidden';
   }
 
-  toggleEmotes(): void {
-    this.emoteEl.classList.toggle('ro-hidden');
-  }
-
-  openWarpModal(): void {
-    this.warpEl.classList.remove('ro-hidden');
-  }
-
-  toggleSettings(): void {
-    this.settingsEl.classList.toggle('ro-hidden');
-  }
+  toggleEmotes(): void { this.emoteEl.classList.toggle('ro-hidden'); }
+  openWarpModal(): void { this.warpEl.classList.remove('ro-hidden'); }
+  toggleSettings(): void { this.settingsEl.classList.toggle('ro-hidden'); }
 
   closeAll(): boolean {
     let closedAny = false;
@@ -127,7 +119,7 @@ export class SocialAndModals {
     const win = document.createElement('div');
     win.id = 'ro-warp-modal';
     win.className = 'spark-win spark-win-settings ro-hidden';
-    const hdr = this.makeHdr('Kafra Warp Officer', () => win.classList.add('ro-hidden'));
+    const hdr = this.makeHdr('Relay Warp Officer', () => win.classList.add('ro-hidden'));
     const body = document.createElement('div');
     body.className = 'spark-win-body spark-warp-list';
     for (let i = 0; i < MAP_TABLE.length; i++) {

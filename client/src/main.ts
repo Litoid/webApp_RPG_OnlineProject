@@ -1,6 +1,7 @@
 // made by alienGraphs | client/src/main.ts
 import { GhostIdleController } from '@rpg/ghost';
 import {
+  EMOTE_ID,
   ENTITY_KIND,
   ITEM_ID,
   MAP_ID,
@@ -30,6 +31,7 @@ import {
   findKafraEntityId,
   handleCanvasTap,
   handleCombatEventPacket,
+  tickAutoAttack,
   triggerSpellSlot,
   type Phase3ActionContext,
 } from './Phase3Wiring.js';
@@ -40,6 +42,15 @@ import { HudController } from './ui/HudController.js';
 const SKILL_STATUS_NAMES: readonly string[] = [
   'OK', 'Cooldown', 'Out of range', 'Blocked in Safe Zone', 'Not enough SP', 'Invalid target',
 ];
+
+const EMOTE_TO_EMOJI: Readonly<Record<number, string>> = {
+  [EMOTE_ID.WAVE]: '👋',
+  [EMOTE_ID.HEART]: '❤',
+  [EMOTE_ID.SWEAT]: '💧',
+  [EMOTE_ID.EXCLAMATION]: '!',
+  [EMOTE_ID.STAR]: '★',
+  [EMOTE_ID.GG]: 'GG',
+};
 
 function buildWsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -72,6 +83,23 @@ async function bootstrap(): Promise<void> {
   scene.setEntityHitTester((sx, sy) => picker.pickEntity(sx, sy));
   scene.setAimMoveHandler((tx, ty) => { store.aimTx = tx; store.aimTy = ty; });
   scene.setCancelAimHandler(() => { store.aimSpellId = 0; });
+
+  // Fade-to-black map transition overlay
+  const fadeOverlay = document.createElement('div');
+  fadeOverlay.id = 'map-fade-overlay';
+  fadeOverlay.style.cssText =
+    'position:fixed;inset:0;background:#04060e;opacity:0;pointer-events:none;transition:opacity 240ms ease;z-index:85;';
+  document.body.appendChild(fadeOverlay);
+  let fadeTimer = 0;
+  const flashMapFade = (): void => {
+    window.clearTimeout(fadeTimer);
+    fadeOverlay.style.transition = 'opacity 90ms ease';
+    fadeOverlay.style.opacity = '1';
+    fadeTimer = window.setTimeout(() => {
+      fadeOverlay.style.transition = 'opacity 320ms ease';
+      fadeOverlay.style.opacity = '0';
+    }, 220);
+  };
 
   let lastInSafeZone = store.currentMapId === MAP_ID.STARHAVEN_BASE || isInSafeZone(store.selfTx, store.selfTy);
   sound.setZone(lastInSafeZone);
@@ -154,7 +182,6 @@ async function bootstrap(): Promise<void> {
     onToggleMinimap: () => hud?.toggleMinimap(),
   });
 
-  // ===== HUD & INPUT CONTROLLERS =====
   hud = new HudController(store, assets, hotkeys, {
     onTriggerSkill: (slotId) => triggerSpellSlot(actionCtx, slotId, store.hotbarSpells[slotId] ?? 1, true),
     onTriggerDash: triggerDash,
@@ -224,13 +251,15 @@ async function bootstrap(): Promise<void> {
   hud.mount(hudLayer);
   document.getElementById('boot-fallback')?.remove();
 
+  let joySprinting = false;
   const wasd = new WasdController({
     onMoveVector: (dx, dy) => {
       if (store.playerDead) return;
       recordActivity();
+      store.autoAttackTargetId = 0;
       const worldDir = scene.proj.screenDirToWorldDir(dx, dy);
       if (worldDir.wx === 0 && worldDir.wy === 0) return;
-      const target = computeWasdTargetTile(store, worldDir.wx, worldDir.wy);
+      const target = computeWasdTargetTile(store, worldDir.wx, worldDir.wy, joySprinting);
       if (!target) return;
       submitPlayerAction({
         kind: QUEUED_ACTION_KIND.MOVE, tx: target.tx, ty: target.ty, slotId: 0, skillId: 1, targetEntityId: 0,
@@ -262,10 +291,19 @@ async function bootstrap(): Promise<void> {
   });
   wasd.attach();
 
-  const joystick = new VirtualJoystick((dx, dy) => wasd.setJoystickVector(dx, dy));
+  const joystick = new VirtualJoystick(
+    (dx, dy) => wasd.setJoystickVector(dx, dy),
+    {
+      onSprintChange: (sprinting) => { joySprinting = sprinting; },
+      onDrift: (dx, dy) => {
+        const w = scene.proj.screenDirToWorldDir(dx, dy);
+        scene.vfx.spawnDustPuff(store.selfTx, store.selfTy, w.wx, w.wy, performance.now());
+        sound.playStep();
+      },
+    },
+  );
   joystick.mount(hudLayer);
 
-  // ===== GHOST-IDLE & WEBSOCKET TRANSPORT =====
   const ghostHost: IGhostClientHost = {
     nowMs: () => performance.now(),
     getLastServerTick: () => store.lastServerTick,
@@ -311,6 +349,7 @@ async function bootstrap(): Promise<void> {
         store.applyVitalsSync(pkt);
         if (pkt.level > prevLevel) {
           sound.playLevelUp();
+          hud?.showPortraitReaction('⭐', 'levelup', 1800);
           hud?.appendLog(`Level Up! Reached Lv.${pkt.level}`);
         }
       },
@@ -319,10 +358,12 @@ async function bootstrap(): Promise<void> {
         store.applyProgressionSync(pkt);
         if (pkt.level > prevLevel) {
           sound.playLevelUp();
+          hud?.showPortraitReaction('⭐', 'levelup', 1800);
           hud?.showToast(`Level Up! Reached Lv.${pkt.level}`, 3000);
         }
       },
       onMapChange: (pkt) => {
+        flashMapFade();
         store.applyMapChange(pkt);
         syncZoneAudio();
         const spec = getMapSpec(pkt.mapId);
@@ -332,17 +373,23 @@ async function bootstrap(): Promise<void> {
       onTelegraph: (pkt) => store.addTelegraph(pkt, performance.now()),
       onChatEmote: (pkt) => {
         store.applyChatEmote(pkt, performance.now());
+        if (pkt.entityId === store.selfId && pkt.emoteId > 0) {
+          const sym = EMOTE_TO_EMOJI[pkt.emoteId];
+          if (sym) hud?.showPortraitReaction(sym, 'emote', 1400);
+        }
         if (pkt.text && pkt.text.length > 0) hud?.appendLog(`[Chat] ${pkt.text}`);
       },
       onChestOpen: (pkt) => {
         store.markChestOpened(pkt.chestEntityId);
         sound.playChestOpen();
         scene.spawnChestBurst(store.selfTx, store.selfTy);
+        hud?.showPortraitReaction('🎁', 'loot', 1500);
         hud?.showToast('Chest Opened!', 2200);
       },
       onSkillResult: (pkt) => {
         store.setSkillReadyAt(pkt.slotId, pkt.readyAtTick);
         if (pkt.status === SKILL_RESULT_STATUS.OK) {
+          if (pkt.casterId === store.selfId) store.lastCastAtMs = performance.now();
           const caster = store.getEntityById(pkt.casterId);
           scene.startEntityCast(pkt.casterId, pkt.skillId, SKILL_CAST_TICKS * TICK_MS);
           scene.vfx.spawnSkillBanner(caster ? caster.renderX : pkt.tx, caster ? caster.renderY : pkt.ty, pkt.skillId, performance.now());
@@ -356,7 +403,10 @@ async function bootstrap(): Promise<void> {
       onInventorySync: (pkt) => {
         store.applyInventorySync(pkt.entries);
         const nextTotal = sumInventoryQty(store.inventoryQtys);
-        if (hasInventorySnapshot && nextTotal > prevInventoryQty) sound.playPickup();
+        if (hasInventorySnapshot && nextTotal > prevInventoryQty) {
+          sound.playPickup();
+          hud?.showPortraitReaction('🎁', 'loot', 1200);
+        }
         hasInventorySnapshot = true;
         prevInventoryQty = nextTotal;
       },
@@ -388,12 +438,14 @@ async function bootstrap(): Promise<void> {
     const moveMag = Math.hypot(moveVec.dx, moveVec.dy);
     if (!store.playerDead && moveMag > 0.12) {
       const worldDir = scene.proj.screenDirToWorldDir(moveVec.dx, moveVec.dy);
-      const scale = Math.min(1, moveMag);
+      const sprintMult = joySprinting ? (joystick.isDrifting(nowMs) ? 0.65 : 1.45) : 1;
+      const scale = Math.min(1, moveMag) * sprintMult;
       const dir8 = scene.proj.worldVecToDir8(worldDir.wx, worldDir.wy);
       store.setLocalMoveInput(worldDir.wx * scale, worldDir.wy * scale, dir8);
     } else {
       store.setLocalMoveInput(0, 0, store.localFacingDir8);
     }
+    tickAutoAttack(actionCtx, nowMs);
     ghostController?.tickFrame(nowMs);
     scene.setDeathMode(store.playerDead, store.playerDead ? Math.max(0, nowMs - store.deathAtMs) : 0);
     if (nowMs - lastHudMs >= 80) {

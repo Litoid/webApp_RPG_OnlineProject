@@ -26,6 +26,7 @@ import { isVaultWallTile } from './render/TwilightMaps.js';
 import type { HudController, SparkArtProvider } from './ui/HudController.js';
 
 export const KAFRA_FALLBACK_ENTITY_ID = 2002;
+const AUTO_ATTACK_CD_MS = 520;
 
 export interface Phase3ActionContext {
   store: WorldStateStore;
@@ -38,7 +39,6 @@ export interface Phase3ActionContext {
   syncZoneAudio: () => void;
 }
 
-// ===== ART PROVIDER & ITEM ICONS =====
 export function buildArtProvider(assets: AssetManifest): SparkArtProvider {
   return {
     getPortraitUrl: (mood) => assets.getPortraitUrl(mood),
@@ -63,7 +63,6 @@ export function buildAllItemIcons(assets: AssetManifest): Record<number, string>
   return icons;
 }
 
-// ===== TARGETING & MOVEMENT HELPERS =====
 export function findNearestMonster(store: WorldStateStore): { id: number; tx: number; ty: number; dist: number } {
   let bestId = 0;
   let bestDist = Infinity;
@@ -71,7 +70,7 @@ export function findNearestMonster(store: WorldStateStore): { id: number; tx: nu
   let ty = store.selfTy;
   for (let i = 0; i < store.entities.length; i++) {
     const ent = store.entities[i];
-    if (!ent || !ent.active || ent.kind !== ENTITY_KIND.MONSTER) continue;
+    if (!ent || !ent.active || ent.kind !== ENTITY_KIND.MONSTER || ent.hpOrQty <= 0) continue;
     const d = chebyshevDistance(store.selfTx, store.selfTy, ent.tx, ent.ty);
     if (d < bestDist) {
       bestDist = d;
@@ -93,12 +92,18 @@ export function findKafraEntityId(store: WorldStateStore): number {
   return KAFRA_FALLBACK_ENTITY_ID;
 }
 
-export function computeWasdTargetTile(store: WorldStateStore, wx: number, wy: number): { tx: number; ty: number } | null {
+export function computeWasdTargetTile(
+  store: WorldStateStore,
+  wx: number,
+  wy: number,
+  sprinting = false,
+): { tx: number; ty: number } | null {
   const selfEnt = store.getEntityById(store.selfId);
   const baseX = selfEnt ? selfEnt.renderX : store.selfTx;
   const baseY = selfEnt ? selfEnt.renderY : store.selfTy;
-  const tx = clampTile(Math.round(baseX + wx * 3));
-  const ty = clampTile(Math.round(baseY + wy * 3));
+  const stepDist = sprinting ? 4 : 3;
+  const tx = clampTile(Math.round(baseX + wx * stepDist));
+  const ty = clampTile(Math.round(baseY + wy * stepDist));
   if (tx === store.selfTx && ty === store.selfTy) return null;
   if (store.currentMapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
     const altX = clampTile(Math.round(baseX + wx));
@@ -178,10 +183,48 @@ export function triggerSpellSlot(
     store.aimTx = nearest.tx;
     store.aimTy = nearest.ty;
   }
-  ctx.hud()?.showToast(`${spec.name}: click target or press again`, 1400);
+  ctx.hud()?.showToast(`${spec.name}: tap target or press again`, 1400);
 }
 
-// ===== CANVAS TAP / NORMAL ATTACK =====
+// ===== CONTINUOUS AUTO-ATTACK TICK =====
+export function tickAutoAttack(ctx: Phase3ActionContext, nowMs: number): void {
+  const { store, scene, sound } = ctx;
+  if (store.playerDead || store.autoAttackTargetId === 0) return;
+  if (Math.hypot(store.localMoveWx, store.localMoveWy) > 0.12) {
+    store.autoAttackTargetId = 0;
+    return;
+  }
+  const target = store.getEntityById(store.autoAttackTargetId);
+  if (!target || !target.active || target.kind !== ENTITY_KIND.MONSTER || target.hpOrQty <= 0) {
+    store.autoAttackTargetId = 0;
+    return;
+  }
+  const ranged = isRangedWeaponItem(store.equipIds[0] ?? 0);
+  const maxRange = ranged ? 8 : 2;
+  const dist = chebyshevDistance(store.selfTx, store.selfTy, target.tx, target.ty);
+  if (dist > maxRange) {
+    if (nowMs >= store.autoAttackNextAtMs) {
+      store.autoAttackNextAtMs = nowMs + 300;
+      ctx.submitPlayerAction({
+        kind: QUEUED_ACTION_KIND.MOVE, tx: target.tx, ty: target.ty,
+        slotId: 0, skillId: 1, targetEntityId: 0,
+      });
+    }
+    return;
+  }
+  if (nowMs < store.autoAttackNextAtMs) return;
+  store.autoAttackNextAtMs = nowMs + AUTO_ATTACK_CD_MS;
+  ctx.transport()?.sendBasicAttack(target.entityId);
+  if (ranged) {
+    sound.playLaserBolt();
+    scene.vfx.spawnProjectile(store.selfTx, store.selfTy, target.renderX, target.renderY, '#6ef0ff', nowMs);
+  } else {
+    sound.playMeleeSlash();
+  }
+  store.lastAttackAtMs = nowMs;
+}
+
+// ===== CANVAS TAP: 1-TAP SELECT, 2-TAP MOVE OR AUTO-ATTACK LOCK =====
 export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): void {
   const { store, scene, sound } = ctx;
   const transport = ctx.transport();
@@ -224,7 +267,8 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
     if (ev.entity.kind === ENTITY_KIND.PORTAL || ev.entity.kind === ENTITY_KIND.CHEST) {
       if (dist <= 3) {
         transport?.sendInteract(ev.entity.entityId, 0);
-      } else {
+      } else if (ev.tapCount >= 2) {
+        store.autoAttackTargetId = 0;
         ctx.submitPlayerAction({
           kind: QUEUED_ACTION_KIND.MOVE, tx: ev.entity.tx, ty: ev.entity.ty,
           slotId: 0, skillId: 1, targetEntityId: 0,
@@ -234,27 +278,28 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
     }
     if (ev.entity.kind === ENTITY_KIND.MONSTER) {
       store.selectedTargetId = ev.entity.entityId;
-      const ranged = isRangedWeaponItem(store.equipIds[0] ?? 0);
-      const maxRange = ranged ? 8 : 2;
-      if (dist <= maxRange) {
-        transport?.sendBasicAttack(ev.entity.entityId);
-        if (ranged) {
-          sound.playLaserBolt();
-          scene.vfx.spawnProjectile(store.selfTx, store.selfTy, ev.entity.renderX, ev.entity.renderY, '#6ef0ff', performance.now());
-        } else {
-          sound.playMeleeSlash();
-        }
-        store.lastAttackAtMs = performance.now();
-      } else {
-        ctx.submitPlayerAction({
-          kind: QUEUED_ACTION_KIND.MOVE, tx: ev.entity.tx, ty: ev.entity.ty,
-          slotId: 0, skillId: 1, targetEntityId: 0,
-        });
+      store.selectedTx = ev.entity.tx;
+      store.selectedTy = ev.entity.ty;
+      if (ev.tapCount < 2) {
+        if (store.autoAttackTargetId !== ev.entity.entityId) store.autoAttackTargetId = 0;
+        scene.vfx.spawnMoveRipple(ev.entity.tx, ev.entity.ty, performance.now());
+        return;
       }
+      store.autoAttackTargetId = ev.entity.entityId;
+      store.autoAttackNextAtMs = 0;
+      tickAutoAttack(ctx, performance.now());
       return;
     }
   }
 
+  store.selectedTargetId = 0;
+  store.selectedTx = ev.tile.tx;
+  store.selectedTy = ev.tile.ty;
+  if (ev.tapCount < 2) {
+    scene.vfx.spawnMoveRipple(ev.tile.tx, ev.tile.ty, performance.now());
+    return;
+  }
+  store.autoAttackTargetId = 0;
   ctx.submitPlayerAction({
     kind: QUEUED_ACTION_KIND.MOVE, tx: ev.tile.tx, ty: ev.tile.ty,
     slotId: 0, skillId: 1, targetEntityId: 0,
@@ -297,14 +342,16 @@ export function handleCombatEventPacket(
     scene.spawnCombatEffect(srcX, srcY, dstX, dstY, pkt.skillId, pkt.hpDelta, isCrit, isHeal, targetDied);
   }
 
-  if (isCrit) {
-    scene.triggerShake(6, 180);
+  if (isCrit && pkt.srcId === store.selfId) {
+    hud?.showPortraitReaction('💥', 'crit', 1100);
   } else if (pkt.dstId === store.selfId && pkt.hpDelta < 0) {
     scene.triggerShake(3.5, 120);
+    hud?.showPortraitReaction('!', 'hurt', 850);
   }
 
   if (isLevelUp && pkt.dstId === store.selfId) {
     sound.playLevelUp();
+    hud?.showPortraitReaction('⭐', 'levelup', 1800);
     hud?.showToast('Level Up! +5 Stat Pts, +1 Skill Pt', 3200);
   }
 
@@ -314,6 +361,7 @@ export function handleCombatEventPacket(
     hud?.appendLog('Respawned at Starhaven Base.');
   } else if (isPlayerDied && pkt.dstId === store.selfId) {
     sound.playPlayerDeath();
+    hud?.showPortraitReaction('💀', 'hurt', 2000);
     hud?.appendLog('You have been defeated...');
   } else if (isHeal) {
     sound.playHeal();

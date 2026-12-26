@@ -9,7 +9,8 @@ import {
   createStatsIcon,
 } from './HudIcons.js';
 
-export type PortraitMood = 'normal' | 'combat' | 'hurt' | 'hit' | 'levelup' | 'dead';
+export type PortraitMood = 'normal' | 'combat' | 'hurt' | 'hit' | 'casting' | 'levelup' | 'dead';
+export type PortraitReactionKind = 'crit' | 'levelup' | 'loot' | 'emote' | 'hurt';
 
 export interface SparkArtProvider {
   getPortraitUrl?: (mood: PortraitMood) => string;
@@ -29,13 +30,15 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XP_RADIUS = 32;
 const XP_CIRC = 2 * Math.PI * XP_RADIUS;
 
-// ===== TOP-LEFT PORTRAIT, VITALS & QUEST TRACKER =====
+// ===== TOP-LEFT REACTIVE PORTRAIT, VITALS & QUEST TRACKER =====
 export class HudTopLeft {
   readonly root: HTMLDivElement;
   private readonly store: WorldStateStore;
   private readonly actions: HudTopLeftActions;
   private art: SparkArtProvider = {};
 
+  private portraitWrapEl!: HTMLDivElement;
+  private bubbleLayerEl!: HTMLDivElement;
   private portraitImg!: HTMLImageElement;
   private portraitFallback!: HTMLSpanElement;
   private xpArc!: SVGCircleElement;
@@ -52,7 +55,7 @@ export class HudTopLeft {
   private questBodyEl!: HTMLDivElement;
   private questCollapsed = false;
   private lastMood: PortraitMood | '' = '';
-  private playerName = 'Novice';
+  private playerName = 'Star Drifter';
 
   constructor(store: WorldStateStore, actions: HudTopLeftActions) {
     this.store = store;
@@ -71,6 +74,15 @@ export class HudTopLeft {
   setPlayerName(name: string): void {
     this.playerName = name;
     this.nameEl.textContent = name;
+  }
+
+  showReaction(emoji: string, kind: PortraitReactionKind = 'emote', durationMs = 1350): void {
+    if (!this.bubbleLayerEl) return;
+    const b = document.createElement('div');
+    b.className = `spark-portrait-bubble spark-bubble-${kind}`;
+    b.textContent = emoji;
+    this.bubbleLayerEl.appendChild(b);
+    window.setTimeout(() => b.remove(), durationMs);
   }
 
   setSessionState(state: SessionStateCode): void {
@@ -96,12 +108,21 @@ export class HudTopLeft {
     const xpPct = Math.max(0, Math.min(1, this.store.selfExp / Math.max(1, this.store.selfNextExp)));
     this.xpArc.setAttribute('stroke-dashoffset', `${XP_CIRC * (1 - xpPct)}`);
 
-    const hpPct = Math.max(0, Math.min(100, (this.store.selfHp / Math.max(1, this.store.selfMaxHp)) * 100));
+    const hpRatio = this.store.selfHp / Math.max(1, this.store.selfMaxHp);
+    const hpPct = Math.max(0, Math.min(100, hpRatio * 100));
     const mpPct = Math.max(0, Math.min(100, (this.store.selfSp / Math.max(1, this.store.selfMaxSp)) * 100));
     this.hpFillEl.style.width = `${hpPct}%`;
     this.hpTextEl.textContent = `HP ${this.store.selfHp} / ${this.store.selfMaxHp}`;
     this.mpFillEl.style.width = `${mpPct}%`;
     this.mpTextEl.textContent = `MP ${this.store.selfSp} / ${this.store.selfMaxSp}`;
+
+    const isHit = !this.store.playerDead && this.store.lastHitAtMs > 0 && nowMs - this.store.lastHitAtMs < 340;
+    const isCasting = !this.store.playerDead && this.store.lastCastAtMs > 0 && nowMs - this.store.lastCastAtMs < 600;
+    const isLowHp = !this.store.playerDead && hpRatio < 0.3;
+    this.portraitWrapEl.classList.toggle('is-dead', this.store.playerDead);
+    this.portraitWrapEl.classList.toggle('is-hit', isHit);
+    this.portraitWrapEl.classList.toggle('is-casting', isCasting);
+    this.portraitWrapEl.classList.toggle('is-low-hp', isLowHp);
 
     const mood = this.pickMood(nowMs);
     if (mood !== this.lastMood) {
@@ -129,6 +150,7 @@ export class HudTopLeft {
     if (this.store.playerDead) return 'dead';
     if (nowMs - this.store.lastLevelUpAtMs < 2500 && this.store.lastLevelUpAtMs > 0) return 'levelup';
     if (nowMs - this.store.lastHitAtMs < 650 && this.store.lastHitAtMs > 0) return 'hit';
+    if (nowMs - this.store.lastCastAtMs < 600 && this.store.lastCastAtMs > 0) return 'casting';
     if (this.store.selfHp / Math.max(1, this.store.selfMaxHp) < 0.3) return 'hurt';
     if (nowMs - this.store.lastAttackAtMs < 2200 && this.store.lastAttackAtMs > 0) return 'combat';
     return 'normal';
@@ -138,8 +160,8 @@ export class HudTopLeft {
     const heroRow = document.createElement('div');
     heroRow.className = 'spark-hero-row';
 
-    const portraitWrap = document.createElement('div');
-    portraitWrap.className = 'spark-portrait-wrap';
+    this.portraitWrapEl = document.createElement('div');
+    this.portraitWrapEl.className = 'spark-portrait-wrap';
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 72 72');
     svg.setAttribute('class', 'spark-xp-svg');
@@ -175,7 +197,9 @@ export class HudTopLeft {
     this.lvBadgeEl = document.createElement('div');
     this.lvBadgeEl.className = 'spark-lv-badge';
     this.lvBadgeEl.textContent = '1';
-    portraitWrap.append(svg, inner, this.lvBadgeEl);
+    this.bubbleLayerEl = document.createElement('div');
+    this.bubbleLayerEl.className = 'spark-portrait-bubbles';
+    this.portraitWrapEl.append(svg, inner, this.lvBadgeEl, this.bubbleLayerEl);
 
     const vitals = document.createElement('div');
     vitals.className = 'spark-vitals-col';
@@ -207,7 +231,7 @@ export class HudTopLeft {
     );
 
     vitals.append(nameRow, hpBar.bar, mpBar.bar, toggles);
-    heroRow.append(portraitWrap, vitals);
+    heroRow.append(this.portraitWrapEl, vitals);
 
     const questBox = document.createElement('div');
     questBox.className = 'spark-quest-box';

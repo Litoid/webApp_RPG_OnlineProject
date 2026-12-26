@@ -5,11 +5,14 @@ import type { IsoProjection, TileCoord } from './IsoProjection.js';
 
 export interface SceneInputCallbacks {
   onResize: () => void;
-  onTap: (sx: number, sy: number, tile: TileCoord, entity: ClientEntity | null) => void;
+  onTap: (sx: number, sy: number, tile: TileCoord, entity: ClientEntity | null, tapCount: 1 | 2) => void;
   hitTestEntity: (sx: number, sy: number) => ClientEntity | null;
   onAimMove?: (tx: number, ty: number) => void;
   onCancelAim?: () => void;
 }
+
+const DOUBLE_TAP_WINDOW_MS = 320;
+const DOUBLE_TAP_MAX_DIST_PX = 32;
 
 export function bindSceneInputs(
   canvas: HTMLCanvasElement,
@@ -25,6 +28,9 @@ export function bindSceneInputs(
   let pointerMoved = false;
   let lastPinchDist = 0;
   let lastTwoFingerX = 0;
+  let lastTapAtMs = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
 
   window.addEventListener('resize', () => callbacks.onResize());
   canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
@@ -64,9 +70,7 @@ export function bindSceneInputs(
 
     if (rightDragging) {
       const dx = sx - lastDragX;
-      if (Math.abs(dx) > 2) {
-        rightMoved = true;
-      }
+      if (Math.abs(dx) > 2) rightMoved = true;
       proj.orbitYaw(dx * 0.008);
       lastDragX = sx;
       return;
@@ -78,9 +82,7 @@ export function bindSceneInputs(
         const pts = Array.from(activePointers.values());
         const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
         const midX = (pts[0]!.x + pts[1]!.x) * 0.5;
-        if (lastPinchDist > 8) {
-          proj.zoomBy(dist / lastPinchDist);
-        }
+        if (lastPinchDist > 8) proj.zoomBy(dist / lastPinchDist);
         proj.orbitYaw((midX - lastTwoFingerX) * 0.008);
         lastPinchDist = dist;
         lastTwoFingerX = midX;
@@ -94,9 +96,7 @@ export function bindSceneInputs(
     const hovered = proj.screenToTile(sx, sy);
     if (hovered) {
       vfx.setHoverTile(hovered.tx, hovered.ty);
-      if (callbacks.onAimMove) {
-        callbacks.onAimMove(hovered.tx, hovered.ty);
-      }
+      callbacks.onAimMove?.(hovered.tx, hovered.ty);
     } else {
       vfx.setHoverTile(-1, -1);
     }
@@ -104,9 +104,7 @@ export function bindSceneInputs(
 
   const endPointer = (ev: PointerEvent): void => {
     if (ev.button === 2) {
-      if (!rightMoved && callbacks.onCancelAim) {
-        callbacks.onCancelAim();
-      }
+      if (!rightMoved) callbacks.onCancelAim?.();
       rightDragging = false;
       return;
     }
@@ -116,9 +114,16 @@ export function bindSceneInputs(
     const wasSingleTap = activePointers.size === 1 && !pointerMoved;
     activePointers.delete(ev.pointerId);
     if (wasSingleTap) {
+      const now = performance.now();
+      const isDouble =
+        now - lastTapAtMs <= DOUBLE_TAP_WINDOW_MS &&
+        Math.hypot(sx - lastTapX, sy - lastTapY) <= DOUBLE_TAP_MAX_DIST_PX;
+      lastTapAtMs = isDouble ? 0 : now;
+      lastTapX = sx;
+      lastTapY = sy;
       const tile = proj.screenToClampedTile(sx, sy);
       const entity = callbacks.hitTestEntity(sx, sy);
-      callbacks.onTap(sx, sy, tile, entity);
+      callbacks.onTap(sx, sy, tile, entity, isDouble ? 2 : 1);
     }
     if (activePointers.size === 0) {
       pointerDownPos = null;

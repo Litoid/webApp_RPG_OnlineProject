@@ -33,6 +33,7 @@ export interface SceneTapEvent {
   sy: number;
   tile: TileCoord;
   entity: ClientEntity | null;
+  tapCount: 1 | 2;
 }
 
 interface PollenParticle {
@@ -80,9 +81,7 @@ export class IsometricScene {
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Canvas2D context unavailable');
-    }
+    if (!ctx) throw new Error('Canvas2D context unavailable');
     this.ctx = ctx;
     this.store = store;
     this.proj = new IsoProjection();
@@ -104,8 +103,8 @@ export class IsometricScene {
     bindSceneInputs(this.canvas, this.proj, this.vfx, {
       onResize: () => this.resize(),
       hitTestEntity: (sx, sy) => (this.hitTestEntity ? this.hitTestEntity(sx, sy) : null),
-      onTap: (sx, sy, tile, entity) => {
-        if (this.onTap) this.onTap({ sx, sy, tile, entity });
+      onTap: (sx, sy, tile, entity, tapCount) => {
+        if (this.onTap) this.onTap({ sx, sy, tile, entity, tapCount });
       },
       onAimMove: (tx, ty) => {
         if (this.onAimMove) this.onAimMove(tx, ty);
@@ -116,26 +115,11 @@ export class IsometricScene {
     });
   }
 
-  // ===== PUBLIC API =====
-  setTapHandler(cb: (ev: SceneTapEvent) => void): void {
-    this.onTap = cb;
-  }
-
-  setAimMoveHandler(cb: (tx: number, ty: number) => void): void {
-    this.onAimMove = cb;
-  }
-
-  setCancelAimHandler(cb: () => void): void {
-    this.onCancelAim = cb;
-  }
-
-  setEntityHitTester(cb: (sx: number, sy: number) => ClientEntity | null): void {
-    this.hitTestEntity = cb;
-  }
-
-  rotateCamera(deltaRad: number): void {
-    this.proj.orbitYaw(deltaRad);
-  }
+  setTapHandler(cb: (ev: SceneTapEvent) => void): void { this.onTap = cb; }
+  setAimMoveHandler(cb: (tx: number, ty: number) => void): void { this.onAimMove = cb; }
+  setCancelAimHandler(cb: () => void): void { this.onCancelAim = cb; }
+  setEntityHitTester(cb: (sx: number, sy: number) => ClientEntity | null): void { this.hitTestEntity = cb; }
+  rotateCamera(deltaRad: number): void { this.proj.orbitYaw(deltaRad); }
 
   triggerShake(intensity = 5, durationMs = 180): void {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
@@ -168,9 +152,7 @@ export class IsometricScene {
     isHeal: boolean,
     targetDied: boolean,
   ): void {
-    if (isCrit) {
-      this.triggerShake(6, 180);
-    }
+    if (isCrit) this.triggerShake(6, 180);
     this.vfx.spawnCombatEffect(srcX, srcY, dstX, dstY, skillId, hpDelta, isCrit, isHeal, targetDied, this.animTimeMs);
   }
 
@@ -225,7 +207,6 @@ export class IsometricScene {
     this.proj.setViewport(width, height);
   }
 
-  // ===== FRAME RENDER PIPELINE =====
   private renderFrame(nowMs: number): void {
     const ctx = this.ctx;
     const w = this.proj.viewportW;

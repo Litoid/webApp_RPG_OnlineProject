@@ -20,7 +20,7 @@ export interface ClientEntity {
 
 export interface ActiveTelegraph {
   shape: number; color: number; srcTx: number; srcTy: number; dstTx: number; dstTy: number;
-  radius: number; startMs: number; endMs: number; casterId: number;
+  radius: number; startMs: number; endMs: number; durationMs: number; casterId: number;
 }
 
 export interface SocialBubbleState {
@@ -74,6 +74,7 @@ export class WorldStateStore {
   lastHitAtMs = 0;
   lastLevelUpAtMs = 0;
   lastAttackAtMs = 0;
+  lastCastAtMs = 0;
   aimTx = -1;
   aimTy = -1;
   aimSpellId = 0;
@@ -88,6 +89,10 @@ export class WorldStateStore {
   lastServerTick = 0;
   graceUntilTick = 0;
   selectedTargetId = 0;
+  selectedTx = -1;
+  selectedTy = -1;
+  autoAttackTargetId = 0;
+  autoAttackNextAtMs = 0;
   freezeMode = false;
 
   constructor() {
@@ -126,7 +131,6 @@ export class WorldStateStore {
     this.activeCount = 0;
   }
 
-  // ===== SNAPSHOTS & VITALS =====
   applyWelcome(
     selfId: number, tick: number, tx: number, ty: number,
     hp: number, maxHp: number, sp: number, maxSp: number, graceTicks: number,
@@ -211,6 +215,10 @@ export class WorldStateStore {
     this.aimTx = -1;
     this.aimTy = -1;
     this.aimSpellId = 0;
+    this.selectedTargetId = 0;
+    this.selectedTx = -1;
+    this.selectedTy = -1;
+    this.autoAttackTargetId = 0;
     this.clearEntities();
   }
 
@@ -222,6 +230,7 @@ export class WorldStateStore {
       if (rec) this.upsertEntity(rec, true);
     }
     if (this.selectedTargetId !== 0 && !this.hasEntity(this.selectedTargetId)) this.selectedTargetId = 0;
+    if (this.autoAttackTargetId !== 0 && !this.hasEntity(this.autoAttackTargetId)) this.autoAttackTargetId = 0;
   }
 
   applyDeltaSnapshot(tick: number, upserts: readonly EntityRecord[], removes: readonly number[]): void {
@@ -236,6 +245,7 @@ export class WorldStateStore {
       if (id !== undefined && id !== this.selfId) this.removeEntity(id);
     }
     if (this.selectedTargetId !== 0 && !this.hasEntity(this.selectedTargetId)) this.selectedTargetId = 0;
+    if (this.autoAttackTargetId !== 0 && !this.hasEntity(this.autoAttackTargetId)) this.autoAttackTargetId = 0;
   }
 
   upsertEntity(rec: Readonly<EntityRecord>, snapImmediate: boolean): void {
@@ -297,22 +307,28 @@ export class WorldStateStore {
     }
   }
 
-  // ===== COMBAT, TELEGRAPHS & SOCIAL =====
   applyCombatEvent(dstId: number, hpDelta: number, newHp: number, nowMs: number, flags = 0): void {
     const ent = this.getEntityById(dstId);
     if (ent) {
       ent.hpOrQty = newHp;
       if (hpDelta < 0) ent.hitFlashUntilMs = nowMs + 160;
     }
+    if (dstId === this.autoAttackTargetId && newHp <= 0) {
+      this.autoAttackTargetId = 0;
+    }
     if (dstId === this.selfId) {
       this.selfHp = newHp;
       if (hpDelta < 0) this.lastHitAtMs = nowMs;
       if ((flags & COMBAT_EVENT_FLAG_BITS.LEVEL_UP) !== 0) this.lastLevelUpAtMs = nowMs;
       if ((flags & COMBAT_EVENT_FLAG_BITS.PLAYER_DIED) !== 0) {
-        this.playerDead = true; this.selfHp = 0; this.deathAtMs = nowMs;
+        this.playerDead = true;
+        this.selfHp = 0;
+        this.deathAtMs = nowMs;
+        this.autoAttackTargetId = 0;
       }
       if ((flags & COMBAT_EVENT_FLAG_BITS.RESPAWNED_TOWN) !== 0) {
-        this.playerDead = false; this.deathAtMs = 0;
+        this.playerDead = false;
+        this.deathAtMs = 0;
       }
     }
   }
@@ -323,7 +339,7 @@ export class WorldStateStore {
     this.telegraphs.push({
       shape: pkt.shape, color: pkt.color, srcTx: pkt.srcTx, srcTy: pkt.srcTy,
       dstTx: pkt.dstTx, dstTy: pkt.dstTy, radius: pkt.radius,
-      startMs: nowMs, endMs: nowMs + durMs, casterId: pkt.casterId,
+      startMs: nowMs, endMs: nowMs + durMs, durationMs: durMs, casterId: pkt.casterId,
     });
   }
 
@@ -347,7 +363,6 @@ export class WorldStateStore {
 
   markChestOpened(chestEntityId: number): void { this.openedChests.add(chestEntityId); }
 
-  // ===== INVENTORY =====
   applyInventorySync(entries: readonly InventoryEntry[]): void {
     this.inventoryQtys.fill(0);
     this.inventoryIds.fill(0);
@@ -391,7 +406,6 @@ export class WorldStateStore {
     return -1;
   }
 
-  // ===== FREE MOVEMENT PREDICTION & SMOOTH CONSTANT-SPEED GLIDE =====
   stepInterpolation(dtSec: number): void {
     const glideStep = ENTITY_GLIDE_TILES_PER_SEC * dtSec;
     const freeStep = FREE_WALK_TILES_PER_SEC * dtSec;

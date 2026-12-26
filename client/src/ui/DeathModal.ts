@@ -60,9 +60,7 @@ export class DeathModal {
   }
 
   sync(isDead: boolean, deathAtMs: number): void {
-    if (!this.overlayEl) {
-      return;
-    }
+    if (!this.overlayEl) return;
     if (!isDead) {
       this.overlayEl.classList.add('ro-hidden');
       this.respawnBtn.disabled = true;
@@ -79,7 +77,7 @@ export class DeathModal {
       this.countdownEl.textContent = `Respawn in ${remainSec}s...`;
       this.respawnBtn.disabled = true;
     } else {
-      this.countdownEl.textContent = 'Ready to return to Prontera Town.';
+      this.countdownEl.textContent = 'Ready to return to Starhaven Base.';
       this.respawnBtn.disabled = false;
     }
   }

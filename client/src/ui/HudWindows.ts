@@ -10,9 +10,9 @@ export const BAG_SLOT_ITEMS: readonly number[] = [
   ITEM_ID.GOLDEN_PORING_CARD,
 ];
 export const BAG_ITEM_NAMES: Readonly<Record<number, string>> = {
-  [ITEM_ID.JELLOPY]: 'Jellopy',
+  [ITEM_ID.JELLOPY]: 'Astral Gel',
   [ITEM_ID.RED_POTION]: 'Red Potion',
-  [ITEM_ID.GOLDEN_PORING_CARD]: 'Golden Poring Card',
+  [ITEM_ID.GOLDEN_PORING_CARD]: 'Solar Slime Relic',
 };
 
 export interface BasicInfoRefs {
@@ -97,7 +97,7 @@ export function buildBasicInfoWindow(playerName: string, level: number, onTestGh
   const nameEl = document.createElement('span');
   nameEl.textContent = playerName;
   const jobEl = document.createElement('span');
-  jobEl.textContent = `Lv.${level} Novice`;
+  jobEl.textContent = `Lv.${level} Star Drifter`;
   playerRow.append(nameEl, jobEl);
 
   const hpRow = createMeter('HP', 'ro-meter-fill-hp');
@@ -170,9 +170,7 @@ export function buildInventoryWindow(): BagRefs {
     const slot = document.createElement('div');
     slot.className = 'ro-bag-slot';
     const itemId = BAG_SLOT_ITEMS[i];
-    if (itemId !== undefined) {
-      slot.title = BAG_ITEM_NAMES[itemId] ?? 'Item';
-    }
+    if (itemId !== undefined) slot.title = BAG_ITEM_NAMES[itemId] ?? 'Item';
     const iconWrap = document.createElement('div');
     iconWrap.className = 'ro-bag-icon';
     const qtyEl = document.createElement('span');
@@ -207,7 +205,7 @@ export function buildSkillAreaWindow(
   const skillBar = document.createElement('div');
   skillBar.id = 'ro-skillbar';
   skillBar.className = 'ro-window ro-skillbar';
-  const names = ['Soul Bolt', 'First Aid', 'Magnum Break'];
+  const names = ['Star Bolt', 'Nano Mend', 'Nova Burst'];
   const cdOverlays: HTMLDivElement[] = [];
   for (let i = 0; i < SKILL_SLOTS.length; i++) {
     const spec = SKILL_SLOTS[i]!;

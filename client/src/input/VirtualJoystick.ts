@@ -1,17 +1,30 @@
 // made by alienGraphs | client/src/input/VirtualJoystick.ts
 
-// ===== MOBILE VIRTUAL THUMBSTICK =====
+export interface VirtualJoystickCallbacks {
+  onSprintChange?: (sprinting: boolean) => void;
+  onDrift?: (dirX: number, dirY: number) => void;
+}
+
+// ===== MOBILE VIRTUAL THUMBSTICK (DOUBLE-TAP SPRINT + 180° DRIFT) =====
 export class VirtualJoystick {
   readonly element: HTMLDivElement;
   private readonly knob: HTMLDivElement;
   private readonly onChange: (dx: number, dy: number) => void;
+  private readonly callbacks: VirtualJoystickCallbacks;
   private activePointerId: number | null = null;
   private centerX = 0;
   private centerY = 0;
   private readonly maxRadius = 38;
+  private lastTapAtMs = 0;
+  private sprinting = false;
+  private prevNx = 0;
+  private prevNy = 0;
+  private driftUntilMs = 0;
+  private lastDriftAtMs = 0;
 
-  constructor(onChange: (dx: number, dy: number) => void) {
+  constructor(onChange: (dx: number, dy: number) => void, callbacks: VirtualJoystickCallbacks = {}) {
     this.onChange = onChange;
+    this.callbacks = callbacks;
 
     this.element = document.createElement('div');
     this.element.className = 'spark-joystick';
@@ -46,6 +59,9 @@ export class VirtualJoystick {
     this.bindEvents();
   }
 
+  isSprinting(): boolean { return this.sprinting; }
+  isDrifting(nowMs = performance.now()): boolean { return nowMs < this.driftUntilMs; }
+
   mount(parent: HTMLElement): void {
     parent.appendChild(this.element);
   }
@@ -59,8 +75,15 @@ export class VirtualJoystick {
     this.element.addEventListener('pointerdown', (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
-      if (this.activePointerId !== null) {
-        return;
+      if (this.activePointerId !== null) return;
+      const now = performance.now();
+      if (now - this.lastTapAtMs <= 300) {
+        this.sprinting = true;
+        this.element.classList.add('spark-joystick-sprint');
+        this.callbacks.onSprintChange?.(true);
+        this.lastTapAtMs = 0;
+      } else {
+        this.lastTapAtMs = now;
       }
       this.activePointerId = ev.pointerId;
       this.element.setPointerCapture(ev.pointerId);
@@ -72,18 +95,14 @@ export class VirtualJoystick {
     });
 
     this.element.addEventListener('pointermove', (ev) => {
-      if (ev.pointerId !== this.activePointerId) {
-        return;
-      }
+      if (ev.pointerId !== this.activePointerId) return;
       ev.stopPropagation();
       ev.preventDefault();
       this.updateFromClient(ev.clientX, ev.clientY);
     });
 
     const release = (ev: PointerEvent): void => {
-      if (ev.pointerId !== this.activePointerId) {
-        return;
-      }
+      if (ev.pointerId !== this.activePointerId) return;
       ev.stopPropagation();
       this.reset();
     };
@@ -98,14 +117,35 @@ export class VirtualJoystick {
     const clamped = Math.min(this.maxRadius, dist);
     const nx = dist > 0.01 ? rawX / dist : 0;
     const ny = dist > 0.01 ? rawY / dist : 0;
-    const tx = nx * clamped;
-    const ty = ny * clamped;
-    this.knob.style.transform = `translate(${tx}px, ${ty}px)`;
-    this.onChange(nx * (clamped / this.maxRadius), ny * (clamped / this.maxRadius));
+    const mag = clamped / this.maxRadius;
+    this.knob.style.transform = `translate(${nx * clamped}px, ${ny * clamped}px)`;
+
+    const now = performance.now();
+    if (mag >= 0.55 && Math.hypot(this.prevNx, this.prevNy) >= 0.55) {
+      const dot = nx * this.prevNx + ny * this.prevNy;
+      if (dot <= -0.76 && now - this.lastDriftAtMs >= 380) {
+        this.driftUntilMs = now + 220;
+        this.lastDriftAtMs = now;
+        this.callbacks.onDrift?.(-this.prevNx, -this.prevNy);
+      }
+    }
+    if (mag >= 0.55) {
+      this.prevNx = nx;
+      this.prevNy = ny;
+    }
+    this.onChange(nx * mag, ny * mag);
   }
 
   private reset(): void {
     this.activePointerId = null;
+    if (this.sprinting) {
+      this.sprinting = false;
+      this.element.classList.remove('spark-joystick-sprint');
+      this.callbacks.onSprintChange?.(false);
+    }
+    this.prevNx = 0;
+    this.prevNy = 0;
+    this.driftUntilMs = 0;
     this.knob.style.transition = 'transform 110ms ease-out';
     this.knob.style.transform = 'translate(0px, 0px)';
     this.onChange(0, 0);
