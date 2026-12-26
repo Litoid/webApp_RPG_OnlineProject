@@ -225,7 +225,7 @@ export function createPhase4Controller(deps: Phase4Deps): Phase4Controller {
           hairColor: pkt.hairColor,
           outfitPalette: pkt.outfitPalette,
           difficulty: pkt.difficulty,
-          name: pkt.name,
+          name: pkt.name || store.charName,
         });
       }
     },
@@ -267,6 +267,7 @@ export function createPhase4Controller(deps: Phase4Deps): Phase4Controller {
         );
       } else if (pkt.subOp === SOCIAL_ACTION.DUEL_ACCEPT) {
         store.duelOpponentId = pkt.srcEntityId === store.selfId ? pkt.dstEntityId : pkt.srcEntityId;
+        store.duelActive = true;
         deps.hud()?.showToast(`Duel Started vs ${sender}!`, 3000);
         deps.hud()?.appendLog(`⚔ Duel started vs ${sender}!`);
         sound.playDoorUnlock();

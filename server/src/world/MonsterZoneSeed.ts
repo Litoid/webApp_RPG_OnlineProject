@@ -2,6 +2,7 @@
 import {
   MAP_ID,
   MONSTER_ARCHETYPE,
+  MONSTER_VARIANT,
   SAFE_ZONE_MAX,
   SAFE_ZONE_MIN,
   VOID_WEAVER_SANCTUM_TX,
@@ -18,6 +19,7 @@ export type MonsterInitFn = (
   sy: number,
   maxHp: number,
   dmg: number,
+  variant: number,
 ) => void;
 
 const VAULT_COORDS: readonly [number, number, number][] = [
@@ -37,6 +39,32 @@ const VAULT_COORDS: readonly [number, number, number][] = [
   [MONSTER_ARCHETYPE.VOID_WEAVER, VOID_WEAVER_SANCTUM_TX, VOID_WEAVER_SANCTUM_TY],
 ];
 
+// ===== VARIANT SELECTION =====
+function pickVariant(index: number, arch: number): number {
+  if (arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE) {
+    return MONSTER_VARIANT.NORMAL;
+  }
+  const slot = (index * 37 + 13) % 100;
+  if (slot < 18) {
+    return MONSTER_VARIANT.SWIFT_MINI;
+  }
+  if (slot < 32) {
+    return MONSTER_VARIANT.ALPHA_GIANT;
+  }
+  return MONSTER_VARIANT.NORMAL;
+}
+
+function scaleVariantStats(baseHp: number, baseDmg: number, variant: number): [number, number] {
+  if (variant === MONSTER_VARIANT.SWIFT_MINI) {
+    return [Math.max(20, Math.round(baseHp * 0.72)), Math.max(5, Math.round(baseDmg * 0.9))];
+  }
+  if (variant === MONSTER_VARIANT.ALPHA_GIANT) {
+    return [Math.round(baseHp * 2.4), Math.round(baseDmg * 1.45)];
+  }
+  return [baseHp, baseDmg];
+}
+
+// ===== ZONE SEEDING =====
 export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): void {
   const voidStart = capacity >= 22 ? capacity - 14 : capacity;
   const innerMin = SAFE_ZONE_MIN - 14;
@@ -64,29 +92,31 @@ export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): 
     }
     const mod = i % 10;
     let kind: number = MONSTER_ARCHETYPE.CRAWLER;
-    let maxHp = 75;
-    let dmg = 12;
+    let baseHp = 75;
+    let baseDmg = 12;
     if (mod >= 4 && mod < 7) {
       kind = MONSTER_ARCHETYPE.GUNNER;
-      maxHp = 85;
-      dmg = 15;
+      baseHp = 85;
+      baseDmg = 15;
     } else if (mod === 7) {
       kind = MONSTER_ARCHETYPE.HIVE_POD;
-      maxHp = 150;
-      dmg = 16;
+      baseHp = 150;
+      baseDmg = 16;
     } else if (mod >= 8) {
       kind = MONSTER_ARCHETYPE.PORING;
-      maxHp = 60;
-      dmg = 10;
+      baseHp = 60;
+      baseDmg = 10;
     }
-    initMonster(i, MAP_ID.NEBULA_OUTPOST, kind, sx, sy, maxHp, dmg);
+    const variant = pickVariant(i, kind);
+    const [maxHp, dmg] = scaleVariantStats(baseHp, baseDmg, variant);
+    initMonster(i, MAP_ID.NEBULA_OUTPOST, kind, sx, sy, maxHp, dmg, variant);
   }
 
   for (let k = 0; k < capacity - voidStart; k++) {
     const spec = VAULT_COORDS[k];
     if (spec === undefined) break;
     const arch = spec[0];
-    const maxHp =
+    const baseHp =
       arch === MONSTER_ARCHETYPE.VOID_WEAVER
         ? 1200
         : arch === MONSTER_ARCHETYPE.HELL_ELITE
@@ -96,7 +126,7 @@ export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): 
             : arch === MONSTER_ARCHETYPE.GUNNER
               ? 130
               : 120;
-    const dmg =
+    const baseDmg =
       arch === MONSTER_ARCHETYPE.VOID_WEAVER
         ? 34
         : arch === MONSTER_ARCHETYPE.HELL_ELITE
@@ -106,6 +136,8 @@ export function seedMonsterZones(capacity: number, initMonster: MonsterInitFn): 
             : arch === MONSTER_ARCHETYPE.GUNNER
               ? 20
               : 18;
-    initMonster(voidStart + k, MAP_ID.VOID_VAULT, arch, spec[1], spec[2], maxHp, dmg);
+    const variant = pickVariant(voidStart + k, arch);
+    const [maxHp, dmg] = scaleVariantStats(baseHp, baseDmg, variant);
+    initMonster(voidStart + k, MAP_ID.VOID_VAULT, arch, spec[1], spec[2], maxHp, dmg, variant);
   }
 }

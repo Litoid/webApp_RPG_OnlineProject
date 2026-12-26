@@ -6,16 +6,14 @@ import {
   CRIT_MULTIPLIER_DEN,
   CRIT_MULTIPLIER_NUM,
   ENTITY_ANIM_STATE,
-  ITEM_ID,
-  ITEM_RARITY,
   MAP_ID,
   MONSTER_ARCHETYPE,
+  MONSTER_VARIANT,
   SKILL_RESULT_STATUS,
   SKILL_TARGET_MODE,
   TELEGRAPH_COLOR,
   chebyshevDistance,
   getClassSpec,
-  getSkillBySlot,
   getSpellById,
   isRangedWeaponItem,
   isRareItem,
@@ -26,10 +24,12 @@ import {
 import type { DropPool } from './DropPool.js';
 import type { DuelSocialManager } from './DuelSocialManager.js';
 import type { DungeonController } from './DungeonController.js';
+import { rollMonsterDrop } from './MonsterDropTable.js';
 import type { MonsterPool } from './MonsterPool.js';
 import type { PartyManager } from './PartyManager.js';
 import { PLAYER_ENTITY_ID_BASE, type PlayerPool } from './PlayerPool.js';
 import { BASIC_ATTACK_COOLDOWN_TICKS } from './PlayerProgression.js';
+import { resolveSkillSpec } from './SkillSpecResolver.js';
 
 export interface CombatCallbacks {
   emitSkillResult(casterSlot: number, status: number, slotId: number, skillId: number, casterId: number, targetId: number, tx: number, ty: number, readyAtTick: number): void;
@@ -50,12 +50,6 @@ export interface SkillValidationResult {
   readonly ty: number;
   readonly readyAtTick: number;
 }
-
-const GEAR_DROPS: readonly number[] = [
-  ITEM_ID.NOVICE_KNIFE, ITEM_ID.APPRENTICE_STAFF, ITEM_ID.STARWOOD_STAFF,
-  ITEM_ID.HUNTER_BOW, ITEM_ID.COTTON_SHIRT, ITEM_ID.ASTRAL_COAT,
-  ITEM_ID.RUNE_CIRCLET, ITEM_ID.COMET_HAT, ITEM_ID.STAR_RING,
-];
 
 export class CombatSystem {
   private readonly players: PlayerPool;
@@ -101,42 +95,6 @@ export class CombatSystem {
     return (this.critRng % 100) < chancePct;
   }
 
-  private resolveSkillSpec(slotId: number, skillId: number) {
-    const slotSpec = getSkillBySlot(slotId);
-    if (slotSpec !== undefined && slotSpec.skillId === skillId) {
-      return {
-        skillId: slotSpec.skillId,
-        targetMode: slotSpec.targetMode,
-        rangeTiles: slotSpec.rangeTiles,
-        aoeRadiusTiles: slotSpec.aoeRadiusTiles,
-        cooldownTicks: slotSpec.cooldownTicks,
-        spCost: slotSpec.spCost,
-        power: slotSpec.power,
-        offensive: slotSpec.offensive,
-        element: 0,
-        shape: 0,
-        isSpellbook: false,
-      };
-    }
-    const spell = getSpellById(skillId);
-    if (spell !== undefined) {
-      return {
-        skillId: spell.spellId,
-        targetMode: spell.targetMode,
-        rangeTiles: spell.rangeTiles,
-        aoeRadiusTiles: spell.aoeRadiusTiles,
-        cooldownTicks: spell.cooldownTicks,
-        spCost: spell.spCost,
-        power: spell.basePower,
-        offensive: spell.offensive,
-        element: spell.element,
-        shape: spell.shape,
-        isSpellbook: true,
-      };
-    }
-    return undefined;
-  }
-
   validateSkillCast(
     casterSlot: number,
     slotId: number,
@@ -150,7 +108,7 @@ export class CombatSystem {
     const cx = this.players.tx[casterSlot] ?? 0;
     const cy = this.players.ty[casterSlot] ?? 0;
     const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
-    const spec = this.resolveSkillSpec(slotId, skillId);
+    const spec = resolveSkillSpec(slotId, skillId);
 
     if ((this.players.dead[casterSlot] ?? 0) === 1 || spec === undefined) {
       return { status: SKILL_RESULT_STATUS.INVALID_TARGET, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: 0 };
@@ -170,7 +128,9 @@ export class CombatSystem {
       return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId: casterEntityId, tx: cx, ty: cy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
     }
 
-    if (spec.offensive === 1 && isSafeTileOnMap(mapId, cx, cy)) {
+    const duelOpponent = this.getActiveDuelOpponent(casterSlot, mapId);
+    const duelBypass = duelOpponent >= 0;
+    if (spec.offensive === 1 && !duelBypass && isSafeTileOnMap(mapId, cx, cy)) {
       return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
 
@@ -179,6 +139,20 @@ export class CombatSystem {
     }
 
     if (spec.targetMode === SKILL_TARGET_MODE.ENTITY) {
+      if (duelBypass && targetEntityId >= PLAYER_ENTITY_ID_BASE) {
+        const oppId = this.players.entityId[duelOpponent] ?? 0;
+        if (targetEntityId === oppId) {
+          const ox = this.players.tx[duelOpponent] ?? 0;
+          const oy = this.players.ty[duelOpponent] ?? 0;
+          if (chebyshevDistance(cx, cy, ox, oy) > spec.rangeTiles) {
+            return { status: SKILL_RESULT_STATUS.OUT_OF_RANGE, casterEntityId, targetEntityId, tx: ox, ty: oy, readyAtTick: readyAt };
+          }
+          return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId, tx: ox, ty: oy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
+        }
+      }
+      if (spec.offensive === 1 && isSafeTileOnMap(mapId, cx, cy)) {
+        return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
+      }
       const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
       if (mIdx < 0 || (this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) {
         return { status: SKILL_RESULT_STATUS.INVALID_TARGET, casterEntityId, targetEntityId, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
@@ -194,13 +168,22 @@ export class CombatSystem {
       return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId, tx: mx, ty: my, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
     }
 
-    if (spec.offensive === 1 && isSafeTileOnMap(mapId, targetTx, targetTy)) {
+    if (spec.offensive === 1 && !duelBypass && isSafeTileOnMap(mapId, targetTx, targetTy)) {
       return { status: SKILL_RESULT_STATUS.SAFE_ZONE_BLOCKED, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
     if (chebyshevDistance(cx, cy, targetTx, targetTy) > spec.rangeTiles) {
       return { status: SKILL_RESULT_STATUS.OUT_OF_RANGE, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: readyAt };
     }
     return { status: SKILL_RESULT_STATUS.OK, casterEntityId, targetEntityId: 0, tx: targetTx, ty: targetTy, readyAtTick: nextReadyTick(currentTick, spec.cooldownTicks) };
+  }
+
+  private getActiveDuelOpponent(casterSlot: number, mapId: number): number {
+    if (this.duels === undefined) return -1;
+    const opp = this.duels.duelOpponent[casterSlot] ?? -1;
+    if (opp < 0 || opp === casterSlot || opp >= this.players.capacity) return -1;
+    if ((this.players.active[opp] ?? 0) === 0 || (this.players.dead[opp] ?? 0) === 1) return -1;
+    if ((this.players.prog.mapId[opp] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) return -1;
+    return this.duels.areDueling(casterSlot, opp) ? opp : -1;
   }
 
   executeBasicAttack(casterSlot: number, targetEntityId: number, currentTick: number, cb: CombatCallbacks): boolean {
@@ -260,7 +243,7 @@ export class CombatSystem {
       return false;
     }
 
-    const spec = this.resolveSkillSpec(slotId, skillId);
+    const spec = resolveSkillSpec(slotId, skillId);
     if (spec === undefined) return false;
     const mapId = this.players.prog.mapId[casterSlot] ?? MAP_ID.NEBULA_OUTPOST;
     const curSp = this.players.sp[casterSlot] ?? 0;
@@ -298,16 +281,26 @@ export class CombatSystem {
 
     this.players.lastCombatTick[casterSlot] = currentTick >>> 0;
 
+    const duelOpp = this.getActiveDuelOpponent(casterSlot, mapId);
     if (spec.targetMode === SKILL_TARGET_MODE.ENTITY) {
-      const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
-      if (mIdx >= 0) {
-        this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, scaledPower, critPct, currentTick, cb);
+      if (duelOpp >= 0 && targetEntityId === (this.players.entityId[duelOpp] ?? 0) && this.duels !== undefined) {
+        this.duels.executeDuelSkillDamage(casterSlot, duelOpp, this.players, mapId, skillId, scaledPower, critPct, (p) => this.rollCrit(p), cb);
+        return true;
       }
+      const mIdx = this.monsters.findIndexByEntityId(targetEntityId);
+      if (mIdx >= 0) this.applyDamageToMonster(casterSlot, check.casterEntityId, mIdx, skillId, scaledPower, critPct, currentTick, cb);
       return true;
     }
 
     const originX = spec.targetMode === SKILL_TARGET_MODE.SELF ? (this.players.tx[casterSlot] ?? 0) : targetTx;
     const originY = spec.targetMode === SKILL_TARGET_MODE.SELF ? (this.players.ty[casterSlot] ?? 0) : targetTy;
+    if (duelOpp >= 0 && this.duels !== undefined) {
+      const ox = this.players.tx[duelOpp] ?? 0;
+      const oy = this.players.ty[duelOpp] ?? 0;
+      if (chebyshevDistance(originX, originY, ox, oy) <= spec.aoeRadiusTiles) {
+        this.duels.executeDuelSkillDamage(casterSlot, duelOpp, this.players, mapId, skillId, scaledPower, critPct, (p) => this.rollCrit(p), cb);
+      }
+    }
     for (let mIdx = 0; mIdx < this.monsters.capacity; mIdx++) {
       if ((this.monsters.active[mIdx] ?? 0) === 0 || (this.monsters.alive[mIdx] ?? 0) === 0) continue;
       if ((this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST) !== mapId) continue;
@@ -322,24 +315,14 @@ export class CombatSystem {
   }
 
   private applyDamageToMonster(
-    casterSlot: number,
-    casterEntityId: number,
-    mIdx: number,
-    skillId: number,
-    baseDamage: number,
-    critPct: number,
-    currentTick: number,
-    cb: CombatCallbacks,
+    casterSlot: number, casterEntityId: number, mIdx: number, skillId: number,
+    baseDamage: number, critPct: number, currentTick: number, cb: CombatCallbacks,
   ): void {
     const isCrit = this.rollCrit(critPct);
     let damage = isCrit ? Math.floor((baseDamage * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : baseDamage;
     const cls = this.players.prog.charClass[casterSlot] ?? CHAR_CLASS.UNCREATED;
-    if (cls === CHAR_CLASS.MAGI_FIGHTER && (skillId === 0 || skillId === 13)) {
-      damage = Math.floor((damage * 115) / 100);
-    }
-    if (this.parties !== undefined && this.parties.hasAuraBonus(casterSlot, this.players)) {
-      damage = Math.floor((damage * 110) / 100);
-    }
+    if (cls === CHAR_CLASS.MAGI_FIGHTER && (skillId === 0 || skillId === 13)) damage = Math.floor((damage * 115) / 100);
+    if (this.parties !== undefined && this.parties.hasAuraBonus(casterSlot, this.players)) damage = Math.floor((damage * 110) / 100);
     const prevHp = this.monsters.hp[mIdx] ?? 0;
     const nextHp = prevHp > damage ? prevHp - damage : 0;
     const monsterEntityId = this.monsters.entityId[mIdx] ?? 0;
@@ -347,19 +330,22 @@ export class CombatSystem {
     const my = this.monsters.ty[mIdx] ?? 0;
     const mMap = this.monsters.mapId[mIdx] ?? MAP_ID.NEBULA_OUTPOST;
     const arch = this.monsters.archetype[mIdx] ?? MONSTER_ARCHETYPE.PORING;
+    const variant = this.monsters.variant[mIdx] ?? MONSTER_VARIANT.NORMAL;
     this.monsters.hp[mIdx] = nextHp;
     this.monsters.setAggro(mIdx, casterSlot);
-    this.monsters.animState[mIdx] = nextHp === 0 ? ENTITY_ANIM_STATE.DEAD : ENTITY_ANIM_STATE.HIT;
     let flags: number = COMBAT_EVENT_FLAG_BITS.COMBAT_TAGGED;
     if (isCrit) flags |= COMBAT_EVENT_FLAG_BITS.CRITICAL_HIT;
-    if (nextHp === 0) {
+    if (nextHp > 0) {
+      this.monsters.markHit(mIdx, currentTick);
+    } else {
       this.monsters.killMonster(mIdx, currentTick);
       const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE;
-      const baseExp = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 220 : arch === MONSTER_ARCHETYPE.HELL_ELITE ? 140 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 48 : 22;
+      const isAlpha = variant === MONSTER_VARIANT.ALPHA_GIANT;
+      const rawExp = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 220 : arch === MONSTER_ARCHETYPE.HELL_ELITE ? 140 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 48 : 22;
+      const baseExp = isAlpha ? Math.round(rawExp * 2.1) : rawExp;
       const expScale = this.dungeon !== undefined ? this.dungeon.getExpScale(mMap) : { num: 10, den: 10 };
       const scaledExp = Math.round((baseExp * expScale.num) / expScale.den);
-      const hasShare = this.parties !== undefined && this.parties.isInParty(casterSlot);
-      if (hasShare && this.parties !== undefined) {
+      if (this.parties !== undefined && this.parties.isInParty(casterSlot)) {
         this.parties.collectExpShareSlots(casterSlot, this.players, this.shareBuf);
       } else {
         this.shareBuf.length = 0;
@@ -372,24 +358,16 @@ export class CombatSystem {
         cb.markPlayerDirty(allySlot);
         if (cb.onProgressionChanged !== undefined) cb.onProgressionChanged(allySlot);
       }
-      this.players.prog.gold[casterSlot] = (this.players.prog.gold[casterSlot] ?? 0) + (isBoss ? 180 : 12);
+      this.players.prog.gold[casterSlot] = (this.players.prog.gold[casterSlot] ?? 0) + (isBoss ? 180 : isAlpha ? 36 : 12);
       this.players.prog.incrementQuestProgress(casterSlot, arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 'void_weaver' : arch === MONSTER_ARCHETYPE.HIVE_POD ? 'hive_pod' : 'alien');
       if (cb.onProgressionChanged !== undefined) cb.onProgressionChanged(casterSlot);
-      if (this.dungeon !== undefined && this.dungeon.onMonsterKilled(mIdx, this.monsters) && cb.onDungeonChanged !== undefined) {
-        cb.onDungeonChanged();
-      }
+      if (this.dungeon !== undefined && this.dungeon.onMonsterKilled(mIdx, this.monsters) && cb.onDungeonChanged !== undefined) cb.onDungeonChanged();
       const rareBonus = this.dungeon !== undefined ? this.dungeon.getRareBonusPct(mMap) : 0;
-      const roll = this.nextRand() % 100;
-      let itemId: number = ITEM_ID.JELLOPY;
-      let rarity: number = ITEM_RARITY.WHITE;
-      if (isBoss || roll < 18 + rareBonus) {
-        itemId = GEAR_DROPS[this.nextRand() % GEAR_DROPS.length] ?? ITEM_ID.NOVICE_KNIFE;
-        rarity = isBoss ? ITEM_RARITY.PURPLE : roll < 4 + Math.floor(rareBonus / 3) ? ITEM_RARITY.GOLD : ITEM_RARITY.BLUE;
-      } else if (roll < 38 + rareBonus) {
-        itemId = roll < 28 + Math.floor(rareBonus / 2) ? ITEM_ID.RED_POTION : ITEM_ID.MANA_CELL;
+      const drop = rollMonsterDrop(arch, variant, rareBonus, () => this.nextRand());
+      if (drop.qty > 0 && drop.itemId > 0) {
+        this.drops.spawnDrop(drop.itemId, drop.qty, mx, my, casterEntityId, currentTick, mMap, drop.rarity);
+        if (isRareItem(drop.itemId)) cb.onRareDropSpawned(drop.itemId, mx, my);
       }
-      this.drops.spawnDrop(itemId, 1, mx, my, casterEntityId, currentTick, mMap, rarity);
-      if (isRareItem(itemId)) cb.onRareDropSpawned(itemId, mx, my);
     }
     cb.emitCombatEvent(casterEntityId, monsterEntityId, skillId, -damage, nextHp, flags);
   }

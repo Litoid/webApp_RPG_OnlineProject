@@ -174,9 +174,28 @@ html, body {
   border: 1px solid rgba(93, 142, 255, 0.45); background: #0e1430;
 }
 .ro-minimap-coords {
-  padding: 0 8px 5px; display: flex; justify-content: space-between; align-items: center;
+  padding: 0 8px 4px; display: flex; justify-content: space-between; align-items: center;
   font-size: 9px; font-weight: 700; color: #b7c6f2; font-variant-numeric: tabular-nums;
 }
+.ro-minimap-micro {
+  display: flex; align-items: center; justify-content: space-between; gap: 3px;
+  padding: 3px 6px 5px; border-top: 1px solid rgba(93, 142, 255, 0.25);
+  background: rgba(12, 16, 40, 0.88);
+}
+.ro-micro-pill {
+  flex: 1; height: 20px; border-radius: 999px; border: 1px solid rgba(94, 232, 255, 0.55);
+  background: rgba(20, 48, 72, 0.92); color: #8af4ff; font-size: 8.5px; font-weight: 900;
+  letter-spacing: 0.05em; cursor: pointer; padding: 0 5px;
+}
+.ro-micro-pill.is-run { border-color: #3ce675; background: rgba(20, 74, 48, 0.92); color: #88ffba; }
+.ro-micro-pill.is-walk { border-color: #e8be55; background: rgba(74, 58, 18, 0.92); color: #ffe08a; }
+.ro-micro-btn {
+  width: 22px; height: 20px; padding: 0; border-radius: 5px;
+  border: 1px solid rgba(121, 184, 255, 0.45); background: rgba(18, 24, 58, 0.92);
+  color: #dce8ff; font-size: 11px; font-weight: 800; line-height: 1;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.ro-micro-btn:hover, .ro-micro-pill:hover { filter: brightness(1.18); }
 
 /* ===== BOTTOM-RIGHT CIRCULAR HOTBAR ===== */
 .spark-hotbar {
@@ -244,36 +263,41 @@ html, body {
 
 /* ===== CONSOLIDATED MOBILE PORTRAIT & LANDSCAPE OVERRIDES (ALWAYS LAST) ===== */
 @media (max-width: 720px) {
-  .spark-tl { max-width: calc(100vw - 122px); gap: 4px; }
-  .spark-hero-row { gap: 6px; }
-  .spark-portrait-wrap, .spark-xp-svg { width: 52px; height: 52px; }
+  .spark-tl { max-width: calc(100vw - 118px); gap: 4px; }
+  .spark-hero-row { gap: 5px; }
+  .spark-portrait-wrap, .spark-xp-svg { width: 48px; height: 48px; }
   .spark-portrait-inner { inset: 4px; }
   .spark-vitals-col { min-width: 0; flex: 1; max-width: 196px; gap: 3px; padding-top: 0; }
   .spark-hero-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spark-bar { height: 13px; }
   .spark-bar-text { font-size: 9px; }
-  .spark-toggle-row { gap: 4px; flex-wrap: wrap; }
-  .spark-round-btn { width: 28px; height: 28px; font-size: 12px; }
-  .spark-quest-box { width: 176px; }
+  .spark-toggle-row { gap: 3px; flex-wrap: nowrap; }
+  .spark-round-btn { width: 25px; height: 25px; font-size: 11px; flex-shrink: 0; }
+  .spark-quest-box { width: 174px; }
   .spark-quest-hdr { padding: 3px 7px; font-size: 10px; }
   .spark-quest-body { padding: 4px 7px 5px; }
-  .ro-minimap-win { width: 100px; }
-  .ro-minimap-hdr { padding: 3px 5px; }
-  .ro-minimap-title { font-size: 9px; }
-  .ro-zoom-btn { width: 15px; height: 15px; font-size: 10px; }
-  .ro-minimap-canvas { width: 90px; height: 90px; margin: 3px; }
+  .ro-minimap-win { width: 108px; }
+  .ro-minimap-hdr { padding: 3px 4px; }
+  .ro-minimap-title { font-size: 8.5px; }
+  .ro-zoom-btn { width: 14px; height: 14px; font-size: 10px; }
+  .ro-minimap-canvas { width: 98px; height: 98px; margin: 3px; }
   .ro-minimap-coords { padding: 0 5px 3px; font-size: 8px; }
+  .ro-minimap-micro { padding: 2px 3px 3px; gap: 2px; }
+  .ro-micro-pill { height: 17px; font-size: 7.5px; padding: 0 3px; }
+  .ro-micro-btn { width: 17px; height: 17px; font-size: 9px; }
   .spark-hotbar { gap: 4px; right: max(6px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); }
   .spark-hb-slot { width: 42px; height: 42px; }
   .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 38px; height: 38px; }
   .spark-joystick { left: max(8px, env(safe-area-inset-left)); bottom: max(64px, calc(env(safe-area-inset-bottom) + 58px)); width: 80px; height: 80px; }
   .ro-log-win {
-    top: max(8px, env(safe-area-inset-top)); bottom: auto; left: 50%; transform: translateX(-50%);
-    width: auto; max-width: 152px; border-radius: 999px;
+    top: auto; bottom: max(64px, calc(env(safe-area-inset-bottom) + 58px));
+    right: max(8px, env(safe-area-inset-right)); left: auto; transform: none;
+    width: auto; max-width: 172px; border-radius: 10px;
   }
   .ro-log-body {
-    position: fixed; bottom: max(62px, calc(env(safe-area-inset-bottom) + 56px));
-    left: 50%; transform: translateX(-50%); width: min(290px, calc(100vw - 24px));
+    position: fixed; bottom: max(96px, calc(env(safe-area-inset-bottom) + 90px));
+    right: max(8px, env(safe-area-inset-right)); left: auto; transform: none;
+    width: min(260px, calc(100vw - 106px));
     height: 92px; border-radius: 10px; background: rgba(11, 13, 30, 0.96);
     border: 1px solid rgba(121, 184, 255, 0.45);
   }
@@ -282,8 +306,8 @@ html, body {
   .p4-char-body { grid-template-columns: 1fr; gap: 8px; }
   .p4-preview-col { flex-direction: row; flex-wrap: wrap; justify-content: center; }
   .p4-preview-canvas { width: 88px; height: 88px; }
-  .p4-party-box { top: max(154px, calc(env(safe-area-inset-top) + 148px)); width: 156px; }
-  .p4-dungeon-hud { top: max(124px, calc(env(safe-area-inset-top) + 120px)); left: auto; right: 6px; transform: none; align-items: flex-end; }
+  .p4-party-box { top: max(184px, calc(env(safe-area-inset-top) + 178px)); width: 156px; }
+  .p4-dungeon-hud { top: max(134px, calc(env(safe-area-inset-top) + 130px)); left: auto; right: 6px; transform: none; align-items: flex-end; }
   .p4-vault-chip { font-size: 9px; padding: 3px 7px; }
 }
 
@@ -294,15 +318,15 @@ html, body {
   .spark-toggle-row { flex-wrap: nowrap; gap: 4px; }
   .spark-round-btn { width: 28px; height: 28px; }
   .spark-quest-box { display: none; }
-  .ro-minimap-win { width: 112px; }
-  .ro-minimap-canvas { width: 102px; height: 102px; }
+  .ro-minimap-win { width: 122px; }
+  .ro-minimap-canvas { width: 112px; height: 112px; }
   .spark-joystick { left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: 76px; height: 76px; }
   .spark-hotbar { right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); gap: 5px; }
   .spark-hb-slot { width: 44px; height: 44px; }
   .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 40px; height: 40px; }
   .ro-log-win {
     top: max(6px, env(safe-area-inset-top)); bottom: auto; left: 50%; transform: translateX(-50%);
-    width: auto; max-width: 220px; border-radius: 999px;
+    width: auto; max-width: 228px; border-radius: 10px;
   }
   .p4-party-box { top: max(92px, calc(env(safe-area-inset-top) + 84px)); width: 158px; }
   .p4-dungeon-hud { top: max(30px, calc(env(safe-area-inset-top) + 26px)); left: 50%; right: auto; transform: translateX(-50%); }

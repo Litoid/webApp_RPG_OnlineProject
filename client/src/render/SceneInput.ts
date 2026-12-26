@@ -23,6 +23,7 @@ export function bindSceneInputs(
   let rightDragging = false;
   let rightMoved = false;
   let lastDragX = 0;
+  let lastDragY = 0;
   const activePointers = new Map<number, { x: number; y: number }>();
   let pointerDownPos: { x: number; y: number } | null = null;
   let pointerMoved = false;
@@ -30,6 +31,7 @@ export function bindSceneInputs(
   let longPressTimer: number | null = null;
   let lastPinchDist = 0;
   let lastTwoFingerX = 0;
+  let lastTwoFingerY = 0;
 
   const clearLongPress = (): void => {
     if (longPressTimer !== null) {
@@ -54,6 +56,7 @@ export function bindSceneInputs(
       rightDragging = true;
       rightMoved = false;
       lastDragX = sx;
+      lastDragY = sy;
       return;
     }
     canvas.setPointerCapture(ev.pointerId);
@@ -84,6 +87,7 @@ export function bindSceneInputs(
       const pts = Array.from(activePointers.values());
       lastPinchDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
       lastTwoFingerX = (pts[0]!.x + pts[1]!.x) * 0.5;
+      lastTwoFingerY = (pts[0]!.y + pts[1]!.y) * 0.5;
     }
   });
 
@@ -94,9 +98,12 @@ export function bindSceneInputs(
 
     if (rightDragging) {
       const dx = sx - lastDragX;
-      if (Math.abs(dx) > 2) rightMoved = true;
+      const dy = sy - lastDragY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) rightMoved = true;
       proj.orbitYaw(dx * 0.008);
+      proj.adjustTilt(dy * 0.0028);
       lastDragX = sx;
+      lastDragY = sy;
       return;
     }
 
@@ -106,10 +113,13 @@ export function bindSceneInputs(
         const pts = Array.from(activePointers.values());
         const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
         const midX = (pts[0]!.x + pts[1]!.x) * 0.5;
+        const midY = (pts[0]!.y + pts[1]!.y) * 0.5;
         if (lastPinchDist > 8) proj.zoomBy(dist / lastPinchDist);
         proj.orbitYaw((midX - lastTwoFingerX) * 0.008);
+        proj.adjustTilt((midY - lastTwoFingerY) * 0.0028);
         lastPinchDist = dist;
         lastTwoFingerX = midX;
+        lastTwoFingerY = midY;
         return;
       }
       if (pointerDownPos && Math.hypot(sx - pointerDownPos.x, sy - pointerDownPos.y) > 10) {

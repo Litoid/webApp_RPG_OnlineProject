@@ -1,17 +1,19 @@
 // made by alienGraphs | client/src/render/BillboardSprites.ts
 import {
   CHAR_CLASS, ENTITY_ANIM_STATE, ENTITY_FLAG_BITS, ENTITY_KIND,
-  HAIR_COLOR_SPECS, ITEM_ID, MONSTER_ARCHETYPE, NPC_KIND,
-  getItemDef, unpackPlayerAppearance,
+  ITEM_ID, MONSTER_ARCHETYPE, MONSTER_VARIANT, NPC_KIND,
+  getItemDef, getMonsterVariantScale, unpackPlayerAppearance,
 } from '@rpg/shared';
 import type { ClientEntity } from '../net/WorldStateStore.js';
 import type { AssetManifest } from './AssetManifest.js';
-import type { IsoProjection, ScreenPoint } from './IsoProjection.js';
+import { drawHairstyleOverlay } from './HairstyleOverlay.js';
+import { IsoProjection, type ScreenPoint } from './IsoProjection.js';
+import { drawMonsterEntity } from './MonsterRenderer.js';
 import {
   getSelfWorldPos, getStoreEquipWeaponId, isChestOpened, type RenderStoreView,
 } from './RenderStoreView.js';
+import { drawRoEmoteBubble } from './RoEmoteRenderer.js';
 import { dir8ToWorldVector, resolveScreenDirSprite, type BaseDir5 } from './SpriteDirections.js';
-import { drawHairStyleAccent } from './SpritePaletteSwap.js';
 import { drawPlayerWithPose } from './SpritePoseRenderer.js';
 
 interface DrawEntry { ent: ClientEntity; sx: number; sy: number; depth: number; }
@@ -27,9 +29,11 @@ function getDropRarityColor(itemId: number): string {
 export class BillboardSprites {
   private readonly assets: AssetManifest;
   private readonly scratchPoint: ScreenPoint = { x: 0, y: 0, depth: 0 };
+  private readonly scratchPt2: ScreenPoint = { x: 0, y: 0, depth: 0 };
   private readonly drawPool: DrawEntry[] = [];
   private readonly activeList: DrawEntry[] = [];
   private readonly partyIdSet = new Set<number>();
+  private readonly deadStartMs = new Map<number, number>();
   private readonly fallbackSelf: ClientEntity = {
     entityId: 0, kind: ENTITY_KIND.PLAYER, archetypeOrItemId: 0,
     prevTx: 0, prevTy: 0, tx: 0, ty: 0, renderX: 0, renderY: 0,
@@ -70,14 +74,13 @@ export class BillboardSprites {
       if (!ent || !ent.active) continue;
       if (ent.entityId === store.selfId && store.selfId > 0) sawSelf = true;
       const pt = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.scratchPoint);
-      if (pt.x < -120 || pt.x > proj.viewportW + 120 || pt.y < -150 || pt.y > proj.viewportH + 120) continue;
+      if (pt.x < -140 || pt.x > proj.viewportW + 140 || pt.y < -170 || pt.y > proj.viewportH + 140) continue;
       const slot = this.drawPool[count];
       if (!slot) break;
       slot.ent = ent; slot.sx = pt.x; slot.sy = pt.y; slot.depth = pt.depth;
       count += 1;
     }
 
-    // Guaranteed self-sprite safeguard during map/portal transitions
     if (store.selfId > 0 && !sawSelf && count < this.drawPool.length) {
       const fb = this.fallbackSelf;
       fb.entityId = store.selfId; fb.renderX = store.selfTx; fb.renderY = store.selfTy;
@@ -105,25 +108,61 @@ export class BillboardSprites {
     ctx.imageSmoothingEnabled = prevSmooth; ctx.imageSmoothingQuality = prevQuality;
   }
 
+  // ===== DIRECTIONAL SHIFT DASH AFTERIMAGES & WARP RING =====
   private drawDashTrail(ctx: CanvasRenderingContext2D, proj: IsoProjection, store: RenderStoreView, scale: number, nowMs: number): void {
     const trail = store.dashTrail;
-    if (!trail) return;
+    if (!trail || trail.length === 0) return;
+    const newest = trail[trail.length - 1]!;
+    const oldest = trail[0]!;
+    const dx = newest.wx - oldest.wx;
+    const dy = newest.wy - oldest.wy;
+    const cosYaw = Math.cos(proj.yawRad);
+    const sinYaw = Math.sin(proj.yawRad);
+    const dir = resolveScreenDirSprite(dx, dy, cosYaw, sinYaw);
+    const sz = scale * 1.46;
     const sprite = this.assets.getPlayerAppearanceFrame(
       store.charClass ?? CHAR_CLASS.MAGI_FIGHTER, store.hairStyle ?? 0, store.hairColor ?? 0,
-      store.outfitPalette ?? 0, 0, ENTITY_ANIM_STATE.DASH, 0, store.gender ?? 0,
+      store.outfitPalette ?? 0, dir.baseDir5, ENTITY_ANIM_STATE.DASH, 0, store.gender ?? 0,
     );
-    const sz = scale * 1.44;
-    for (let i = 0; i < trail.length; i++) {
-      const pt = trail[i];
-      if (!pt) continue;
-      const dur = pt.durationMs ?? 280;
-      const age = nowMs - pt.startedAtMs;
-      if (age < 0 || age > dur) continue;
-      const sp = proj.worldToScreen(pt.wx, pt.wy, 0, this.scratchPoint);
-      ctx.save(); ctx.globalAlpha = (1 - age / dur) * 0.42;
-      ctx.filter = 'brightness(1.35) hue-rotate(18deg)';
-      this.drawMirroredSprite(ctx, sprite, sp.x, sp.y - sz + 8, sz, sz, Boolean(pt.mirrorX));
+
+    // 4 fading holographic cyan-violet afterimage silhouettes along travel vector
+    const ghostCount = 4;
+    const dur = newest.durationMs ?? 320;
+    const age = nowMs - newest.startedAtMs;
+    if (age >= 0 && age <= dur) {
+      const fade = 1 - age / dur;
+      const startPt = proj.worldToScreen(oldest.wx, oldest.wy, 0, this.scratchPoint);
+      const endPt = proj.worldToScreen(newest.wx, newest.wy, 0, this.scratchPt2);
+
+      // Expanding warp-streak ring at origin
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(98, 240, 255, ${0.7 * fade})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(startPt.x, startPt.y, scale * (0.35 + (1 - fade) * 0.9), scale * (0.2 + (1 - fade) * 0.48), 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Streak plasma line
+      ctx.strokeStyle = `rgba(176, 108, 255, ${0.5 * fade})`;
+      ctx.lineWidth = Math.max(2, scale * 0.14 * fade);
+      ctx.beginPath();
+      ctx.moveTo(startPt.x, startPt.y - scale * 0.55);
+      ctx.lineTo(endPt.x, endPt.y - scale * 0.55);
+      ctx.stroke();
       ctx.restore();
+
+      for (let g = 0; g < ghostCount; g++) {
+        const frac = g / ghostCount;
+        const gx = oldest.wx + dx * frac;
+        const gy = oldest.wy + dy * frac;
+        const sp = proj.worldToScreen(gx, gy, 0, this.scratchPoint);
+        ctx.save();
+        ctx.globalAlpha = fade * (0.14 + frac * 0.28);
+        ctx.filter = g % 2 === 0 ? 'brightness(1.5) hue-rotate(165deg)' : 'brightness(1.4) hue-rotate(225deg)';
+        this.drawMirroredSprite(ctx, sprite, sp.x, sp.y - sz + 8, sz, sz, Boolean(newest.mirrorX ?? dir.mirrorX));
+        ctx.restore();
+      }
     }
   }
 
@@ -184,9 +223,8 @@ export class BillboardSprites {
       const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.016);
       this.drawRing(ctx, sx, sy + 2, scale * (0.62 + pulse * 0.06), scale * (0.34 + pulse * 0.03), `rgba(255, 42, 62, ${0.75 + pulse * 0.25})`, 3.0);
     }
-    if (isAutoTarget && !isDead) {
-      this.drawAutoAttackReticle(ctx, sx, sy, scale, nowMs);
-    } else if (isTarget && !isDead) {
+    if (isAutoTarget && !isDead) this.drawAutoAttackReticle(ctx, sx, sy, scale, nowMs);
+    else if (isTarget && !isDead) {
       const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.012);
       const col = ent.kind === ENTITY_KIND.MONSTER ? `rgba(255, 78, 114, ${0.65 + pulse * 0.35})` : `rgba(94, 232, 255, ${0.65 + pulse * 0.35})`;
       this.drawRing(ctx, sx, sy + 2, scale * (0.48 + pulse * 0.05), scale * (0.26 + pulse * 0.03), col, 2.2);
@@ -197,7 +235,7 @@ export class BillboardSprites {
     }
 
     const isFlashing = ent.hitFlashUntilMs > nowMs && !isDead;
-    const recoilX = isFlashing ? Math.sin(nowMs * 0.09) * 3.0 : 0;
+    const recoilX = isFlashing ? Math.sin(nowMs * 0.09) * 3.4 : 0;
 
     if (ent.kind === ENTITY_KIND.PLAYER) {
       this.drawPlayer(ctx, ent, sx, sy, scale, store, baseDir5, mirrorX, isSelf, isDead, isFlashing, nowMs);
@@ -241,8 +279,8 @@ export class BillboardSprites {
     const weaponId = isSelf ? getStoreEquipWeaponId(store) : 0;
     const { drawX, drawY } = drawPlayerWithPose(ctx, sprite, sx, sy, h, h, visualState, mirrorX, nowMs, weaponId);
 
-    if (!isDead && hairStyle > 0) {
-      drawHairStyleAccent(ctx, drawX, drawY + h * 0.08, scale * 1.08, hairStyle, (HAIR_COLOR_SPECS[hairColor] ?? HAIR_COLOR_SPECS[0]!).hex, nowMs);
+    if (!isDead) {
+      drawHairstyleOverlay(ctx, drawX, drawY + h * 0.06, h * 0.96, hairStyle, hairColor, mirrorX, nowMs);
     }
     if (!isDead && (isSelf || ent.hpOrQty < ent.maxHpOrLockTicks)) {
       this.drawHpBar(ctx, sx, sy + 10, scale * 0.96, ent.hpOrQty, ent.maxHpOrLockTicks, isParty ? '#5ee8ff' : '#3ed660');
@@ -262,44 +300,29 @@ export class BillboardSprites {
       ctx.restore(); topY -= 20;
     }
     if (bubble.emoteId && (!bubble.emoteUntilMs || bubble.emoteUntilMs > nowMs)) {
-      ctx.drawImage(this.assets.getEmoteCanvas(bubble.emoteId, nowMs), Math.round(sx - 15), Math.round(topY - 26), 30, 30);
+      drawRoEmoteBubble(ctx, sx, topY, bubble.emoteId, nowMs);
     }
   }
 
-  // ===== MONSTER & BOSS RENDER =====
+  // ===== 5-ANIMATION MONSTER, VARIANT & BOSS RENDER =====
   private drawMonster(
     ctx: CanvasRenderingContext2D, ent: ClientEntity, sx: number, sy: number, scale: number,
     baseDir5: BaseDir5, mirrorX: boolean, isDead: boolean, isFlashing: boolean,
     isTarget: boolean, recoilX: number, nowMs: number,
   ): void {
-    const isBoss = ent.archetypeOrItemId === MONSTER_ARCHETYPE.VOID_WEAVER;
-    const isElite = ent.archetypeOrItemId === MONSTER_ARCHETYPE.HELL_ELITE;
-    const sizeMul = isBoss ? 2.55 : isElite ? 1.85 : 1.18;
-    const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008 + ent.entityId);
-
-    if (!isDead && isBoss) this.drawRing(ctx, sx, sy + 2, scale * 1.15, scale * 0.58, `rgba(182, 92, 255, ${0.48 + pulse * 0.42})`, 3);
-    else if (!isDead && isElite) this.drawRing(ctx, sx, sy + 2, scale * 0.84, scale * 0.42, `rgba(255, 68, 78, ${0.55 + pulse * 0.4})`, 2.6);
-    this.drawGroundShadow(ctx, sx, sy, scale * 0.36 * sizeMul, scale * 0.17 * sizeMul, isDead ? 0.18 : 0.44);
-
-    const phase = nowMs * 0.007 + ent.entityId * 1.3;
-    const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
-    const bounce = isDead ? 0 : Math.abs(Math.sin(phase)) * scale * (isBoss ? 0.14 : walking ? 0.16 : 0.08);
-    const visualState = isDead ? ENTITY_ANIM_STATE.DEAD : isFlashing ? ENTITY_ANIM_STATE.HIT : ent.animState;
-    const sprite = this.assets.getMonsterSprite(ent.archetypeOrItemId, Math.sin(phase) > 0.25 ? 1 : 0, baseDir5, visualState);
-    const sz = scale * sizeMul;
-
-    ctx.save();
-    if (isDead) ctx.globalAlpha = 0.45;
-    if (isFlashing) ctx.filter = 'brightness(2.0)';
-    this.drawMirroredSprite(ctx, sprite, sx + recoilX, sy - sz + 8 - bounce, sz, sz, mirrorX);
-    ctx.restore();
-
-    if (!isDead && (ent.hpOrQty < ent.maxHpOrLockTicks || isTarget || isBoss || isElite)) {
-      const barColor = isBoss ? '#c048ff' : isElite ? '#ff404c' : '#ff5e8c';
-      this.drawHpBar(ctx, sx, sy + 10, scale * (isBoss ? 1.55 : isElite ? 1.25 : 0.86), ent.hpOrQty, ent.maxHpOrLockTicks, barColor);
-      if (isBoss) this.drawPillLabel(ctx, sx, sy - sz + 2, 'MVP · VOID WEAVER', '#f0c4ff', 'rgba(28, 12, 52, 0.9)');
-      else if (isElite) this.drawPillLabel(ctx, sx, sy - sz + 2, 'ELITE · DREADNOUGHT', '#ffb8b8', 'rgba(54, 10, 16, 0.9)');
-    }
+    drawMonsterEntity(
+      ctx,
+      this.assets,
+      this.deadStartMs,
+      {
+        drawGroundShadow: (c, x, y, rx, ry, a) => this.drawGroundShadow(c, x, y, rx, ry, a),
+        drawRing: (c, x, y, rx, ry, s, w) => this.drawRing(c, x, y, rx, ry, s, w),
+        drawMirroredSprite: (c, sp, cx, dy, w, h, m) => this.drawMirroredSprite(c, sp, cx, dy, w, h, m),
+        drawHpBar: (c, cx, y, w, hp, max, col) => this.drawHpBar(c, cx, y, w, hp, max, col),
+        drawPillLabel: (c, cx, y, t, col, bg) => this.drawPillLabel(c, cx, y, t, col, bg),
+      },
+      ent, sx, sy, scale, baseDir5, mirrorX, isDead, isFlashing, isTarget, recoilX, nowMs,
+    );
   }
 
   // ===== WORLD INTERACTABLES =====
@@ -321,19 +344,21 @@ export class BillboardSprites {
       ctx.fillStyle = '#62e8ff'; ctx.beginPath();
       ctx.moveTo(sx, sy - h - 12 + bob); ctx.lineTo(sx + 6, sy - h - 5 + bob); ctx.lineTo(sx, sy - h + 2 + bob); ctx.lineTo(sx - 6, sy - h - 5 + bob);
       ctx.closePath(); ctx.fill();
-      this.drawPillLabel(ctx, sx, sy - h - 14, 'Kafra Warp', '#b8f2ff', 'rgba(12, 18, 36, 0.86)');
+      this.drawPillLabel(ctx, sx, sy - h - 14, 'Gatekeeper Lyra', '#b8f2ff', 'rgba(12, 18, 36, 0.86)');
     }
   }
 
   private drawPortal(ctx: CanvasRenderingContext2D, ent: ClientEntity, sx: number, sy: number, scale: number, nowMs: number): void {
     const pulse = 0.6 + 0.4 * Math.sin(nowMs * 0.005);
-    this.drawRing(ctx, sx, sy + 2, scale * 0.78, scale * 0.42, `rgba(79, 230, 240, ${pulse})`, 3);
-    ctx.fillStyle = '#2d3448';
-    ctx.fillRect(sx - scale * 0.56, sy - scale * 1.25, scale * 0.2, scale * 1.25);
-    ctx.fillRect(sx + scale * 0.36, sy - scale * 1.25, scale * 0.2, scale * 1.25);
-    ctx.fillRect(sx - scale * 0.62, sy - scale * 1.35, scale * 1.24, scale * 0.2);
-    ctx.fillStyle = `rgba(94, 240, 255, ${0.28 * pulse})`;
-    ctx.beginPath(); ctx.ellipse(sx, sy - scale * 0.62, scale * 0.4, scale * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+    this.drawRing(ctx, sx, sy + 2, scale * 0.82, scale * 0.42, `rgba(79, 230, 240, ${pulse})`, 3);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(sx, sy - scale * 0.68, 2, sx, sy - scale * 0.68, scale * 0.72);
+    g.addColorStop(0, `rgba(180, 250, 255, ${0.55 * pulse})`);
+    g.addColorStop(0.55, `rgba(72, 186, 255, ${0.32 * pulse})`);
+    g.addColorStop(1, 'rgba(64, 120, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(sx, sy - scale * 0.68, scale * 0.62, scale * 0.78, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
     const label = ent.archetypeOrItemId === 0 ? 'Starhaven Base' : ent.archetypeOrItemId === 2 ? 'Void Vault' : 'Nebula Outpost';
     this.drawPillLabel(ctx, sx, sy - scale * 1.62, label, '#9cf8ff', 'rgba(8, 16, 30, 0.88)');
   }

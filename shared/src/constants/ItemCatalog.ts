@@ -80,8 +80,8 @@ export interface ItemEffectiveStats {
 // ===== CATALOG (ALL 16 ITEMS) =====
 export const ITEM_CATALOG: readonly ItemDef[] = [
   {
-    id: ITEM_ID.JELLOPY,
-    name: 'Jellopy',
+    id: ITEM_ID.XENOGEL,
+    name: 'Xenogel',
     kind: ITEM_KIND.MATERIAL,
     equipSlot: -1,
     stackable: true,
@@ -89,11 +89,11 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
     atk: 0, matk: 0, def: 0, mdef: 0, hp: 0,
     str: 0, agi: 0, vit: 0, int: 0, dex: 0, luk: 0,
     healAmount: 0,
-    affixLabel: 'Alien Gel',
+    affixLabel: 'Alien Bio-Gel',
   },
   {
-    id: ITEM_ID.RED_POTION,
-    name: 'Red Potion',
+    id: ITEM_ID.NANO_MEDKIT,
+    name: 'Nano Medkit',
     kind: ITEM_KIND.POTION_HP,
     equipSlot: -1,
     stackable: true,
@@ -104,8 +104,8 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
     affixLabel: '+75 HP',
   },
   {
-    id: ITEM_ID.GOLDEN_PORING_CARD,
-    name: 'Golden Poring Card',
+    id: ITEM_ID.STARLIGHT_CORE_CARD,
+    name: 'Starlight Core Card',
     kind: ITEM_KIND.CARD,
     equipSlot: -1,
     stackable: true,
@@ -113,7 +113,7 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
     atk: 0, matk: 0, def: 0, mdef: 0, hp: 0,
     str: 0, agi: 0, vit: 0, int: 0, dex: 0, luk: 0,
     healAmount: 0,
-    affixLabel: 'Collector Relic',
+    affixLabel: 'Rare Astral Relic',
   },
   {
     id: ITEM_ID.MANA_CELL,
@@ -140,8 +140,8 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
     affixLabel: 'Void Reagent',
   },
   {
-    id: ITEM_ID.NOVICE_KNIFE,
-    name: 'Novice Knife',
+    id: ITEM_ID.CADET_PULSEBLADE,
+    name: 'Cadet Pulseblade',
     kind: ITEM_KIND.WEAPON_MELEE,
     equipSlot: EQUIP_SLOT.WEAPON,
     stackable: false,
@@ -149,7 +149,7 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
     atk: 14, matk: 0, def: 0, mdef: 0, hp: 0,
     str: 1, agi: 1, vit: 0, int: 0, dex: 0, luk: 0,
     healAmount: 0,
-    affixLabel: 'Melee Blade',
+    affixLabel: 'Light Plasma Blade',
   },
   {
     id: ITEM_ID.APPRENTICE_STAFF,
@@ -189,7 +189,7 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
   },
   {
     id: ITEM_ID.COTTON_SHIRT,
-    name: 'Cotton Shirt',
+    name: 'Flight Tunic',
     kind: ITEM_KIND.ARMOR,
     equipSlot: EQUIP_SLOT.ARMOR,
     stackable: false,

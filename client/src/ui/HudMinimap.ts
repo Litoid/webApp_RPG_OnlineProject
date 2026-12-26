@@ -25,20 +25,31 @@ const OUTPOST_MUSHROOMS: readonly (readonly [number, number])[] = [
   [22, 22], [104, 24], [104, 96], [22, 98], [40, 44], [88, 46], [42, 78], [86, 78],
 ] as const;
 
+export interface HudMinimapActions {
+  onToggleMoveMode?: () => void;
+  onToggleFullscreen?: () => void;
+  onCameraTilt?: () => void;
+  onCameraRotate?: (deltaRad: number) => void;
+}
+
 // ===== TOP-RIGHT TOP-DOWN CAMERA MINIMAP =====
 export class HudMinimap {
   readonly root: HTMLDivElement;
   private readonly store: WorldStateStore;
+  private readonly actions: HudMinimapActions;
   private readonly titleBtn: HTMLButtonElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly coordsEl: HTMLSpanElement;
   private readonly zoneEl: HTMLSpanElement;
+  private readonly moveModeBtn: HTMLButtonElement;
   private zoomIdx = 0;
   private collapsed = false;
+  private lastRunning = true;
 
-  constructor(store: WorldStateStore) {
+  constructor(store: WorldStateStore, actions: HudMinimapActions = {}) {
     this.store = store;
+    this.actions = actions;
     this.root = document.createElement('div');
     this.root.id = 'ro-minimap-win';
     this.root.className = 'ro-window ro-minimap-win';
@@ -78,7 +89,23 @@ export class HudMinimap {
     this.zoneEl.textContent = 'Safe';
     foot.append(this.coordsEl, this.zoneEl);
 
-    this.root.append(hdr, this.canvas, foot);
+    const microBar = document.createElement('div');
+    microBar.className = 'ro-minimap-micro';
+    this.moveModeBtn = this.makeMicroBtn('RUN', 'Toggle Walk/Run (R or Double-Tap)', 'ro-micro-pill is-run', () => {
+      this.actions.onToggleMoveMode?.();
+    });
+    const tiltBtn = this.makeMicroBtn('∠', 'Camera Angle / Tilt', 'ro-micro-btn', () => {
+      this.actions.onCameraTilt?.();
+    });
+    const rotBtn = this.makeMicroBtn('↻', 'Rotate Camera 45°', 'ro-micro-btn', () => {
+      this.actions.onCameraRotate?.(Math.PI / 4);
+    });
+    const fsBtn = this.makeMicroBtn('⛶', 'Toggle Fullscreen', 'ro-micro-btn', () => {
+      this.actions.onToggleFullscreen?.();
+    });
+    microBar.append(this.moveModeBtn, tiltBtn, rotBtn, fsBtn);
+
+    this.root.append(hdr, this.canvas, foot, microBar);
   }
 
   toggleCollapse(): void {
@@ -93,6 +120,11 @@ export class HudMinimap {
     const safe = isSafeTileOnMap(this.store.currentMapId, this.store.selfTx, this.store.selfTy);
     this.zoneEl.textContent = safe ? 'Safe' : 'Field';
     this.zoneEl.className = safe ? 'ro-badge ro-badge-safe' : 'ro-badge ro-badge-field';
+    if (this.store.running !== this.lastRunning) {
+      this.lastRunning = this.store.running;
+      this.moveModeBtn.textContent = this.lastRunning ? 'RUN' : 'WALK';
+      this.moveModeBtn.className = this.lastRunning ? 'ro-micro-pill is-run' : 'ro-micro-pill is-walk';
+    }
 
     const ctx = this.ctx;
     if (!ctx || this.collapsed) return;
@@ -311,6 +343,20 @@ export class HudMinimap {
     btn.textContent = label;
     btn.title = title;
     btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  private makeMicroBtn(label: string, title: string, className: string, onClick: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      onClick();
+    });
     return btn;
   }
 }

@@ -37,66 +37,73 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-// ===== ALIEN ENEMIES (PHASE 3) =====
+// ===== ALIEN ENEMIES (5-ANIMATION) =====
 function paintCrawler(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
   const f = frameIdx & 1;
   const hit = animState === ENTITY_ANIM_STATE.HIT;
+  const atk = animState === ENTITY_ANIM_STATE.ATTACK || animState === ENTITY_ANIM_STATE.CAST;
   if (animState === ENTITY_ANIM_STATE.DEAD) {
     px(ctx, 6, 22, 20, 6, '#261a36');
     px(ctx, 9, 24, 14, 3, '#523470');
+    px(ctx, 13, 21, 6, 2, '#6cf0ff');
     return;
   }
   const legOff = f === 0 ? 0 : 2;
-  // 6 skittering legs
-  px(ctx, 3, 18 + legOff, 6, 2, '#1c1428');
-  px(ctx, 2, 22 - legOff, 7, 2, '#1c1428');
-  px(ctx, 5, 25 + legOff, 5, 2, '#1c1428');
-  px(ctx, 23, 18 - legOff, 6, 2, '#1c1428');
-  px(ctx, 23, 22 + legOff, 7, 2, '#1c1428');
-  px(ctx, 22, 25 - legOff, 5, 2, '#1c1428');
-  // Armored violet-black shell
-  px(ctx, 8, 12, 16, 14, '#140f21');
-  px(ctx, 9, 13, 14, 11, hit ? '#ff8aa8' : '#2d1e45');
-  px(ctx, 11, 14, 10, 4, '#5a3b82');
-  // Glowing pink eyes
-  px(ctx, 11, 21, 3, 2, '#ff48b0');
-  px(ctx, 18, 21, 3, 2, '#ff48b0');
+  const ox = atk ? (f === 0 ? -3 : 2) : 0;
+  px(ctx, 3 + ox, 18 + legOff, 6, 2, '#1c1428');
+  px(ctx, 2 + ox, 22 - legOff, 7, 2, '#1c1428');
+  px(ctx, 5 + ox, 25 + legOff, 5, 2, '#1c1428');
+  px(ctx, 23 + ox, 18 - legOff, 6, 2, '#1c1428');
+  px(ctx, 23 + ox, 22 + legOff, 7, 2, '#1c1428');
+  px(ctx, 22 + ox, 25 - legOff, 5, 2, '#1c1428');
+  px(ctx, 8 + ox, 12, 16, 14, '#140f21');
+  px(ctx, 9 + ox, 13, 14, 11, hit ? '#ff9eb8' : '#2d1e45');
+  px(ctx, 11 + ox, 14, 10, 4, hit ? '#ffffff' : '#5a3b82');
+  px(ctx, 11 + ox, 21, 3, 2, atk ? '#ffea66' : '#ff48b0');
+  px(ctx, 18 + ox, 21, 3, 2, atk ? '#ffea66' : '#ff48b0');
+  if (hit) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(0, 0, 32, 32);
+  }
 }
 
 function paintGunner(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
   const f = frameIdx & 1;
   const hit = animState === ENTITY_ANIM_STATE.HIT;
+  const atk = animState === ENTITY_ANIM_STATE.ATTACK || animState === ENTITY_ANIM_STATE.CAST;
   if (animState === ENTITY_ANIM_STATE.DEAD) {
     px(ctx, 5, 24, 22, 5, '#1d1830');
     px(ctx, 10, 22, 8, 3, '#4ef0ff');
     return;
   }
-  const bob = f === 1 ? -1 : 0;
-  // Legs
-  px(ctx, 12, 22 + bob, 3, 8, '#1a162b');
-  px(ctx, 17, 22 - bob, 3, 8, '#1a162b');
-  // Slim dark-violet humanoid torso
-  px(ctx, 11, 12 + bob, 10, 11, hit ? '#ffb8c8' : '#2f244f');
-  px(ctx, 12, 4 + bob, 8, 8, '#231a3d');
-  // Cyan visor
-  px(ctx, 12, 7 + bob, 7, 2, '#4ff0ff');
-  // Energy rifle
-  px(ctx, 5, 16 + bob, 11, 3, '#4b556e');
-  px(ctx, 3, 16 + bob, 3, 2, '#ff4d6d');
+  const bob = animState === ENTITY_ANIM_STATE.WALK ? (f === 1 ? -2 : 0) : (f === 1 ? -1 : 0);
+  const ox = atk ? -2 : 0;
+  px(ctx, 12 + ox, 22 + bob, 3, 8, '#1a162b');
+  px(ctx, 17 + ox, 22 - bob, 3, 8, '#1a162b');
+  px(ctx, 11 + ox, 12 + bob, 10, 11, hit ? '#ffb8c8' : '#2f244f');
+  px(ctx, 12 + ox, 4 + bob, 8, 8, '#231a3d');
+  px(ctx, 12 + ox, 7 + bob, 7, 2, atk ? '#ffea66' : '#4ff0ff');
+  px(ctx, 5 + ox, 16 + bob, 11, 3, '#4b556e');
+  px(ctx, 3 + ox, 16 + bob, 3, 2, atk ? '#fff08a' : '#ff4d6d');
+  if (hit) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(0, 0, 32, 32);
+  }
 }
 
 function paintHivePod(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
   const f = frameIdx & 1;
+  const hit = animState === ENTITY_ANIM_STATE.HIT;
+  const atk = animState === ENTITY_ANIM_STATE.ATTACK || animState === ENTITY_ANIM_STATE.CAST;
   if (animState === ENTITY_ANIM_STATE.DEAD) {
     px(ctx, 6, 23, 20, 5, '#3b1538');
     px(ctx, 10, 22, 12, 2, '#e05cd0');
     return;
   }
-  const pulse = f === 1 ? 1 : 0;
+  const pulse = atk ? 2 : f === 1 ? 1 : 0;
   px(ctx, 9 - pulse, 10 - pulse, 14 + pulse * 2, 18 + pulse, '#24112e');
-  px(ctx, 10 - pulse, 11 - pulse, 12 + pulse * 2, 15 + pulse, '#59235c');
-  // Glowing magenta core
-  px(ctx, 12, 14, 8, 8, '#e05cd0');
+  px(ctx, 10 - pulse, 11 - pulse, 12 + pulse * 2, 15 + pulse, hit ? '#ff9ee0' : '#59235c');
+  px(ctx, 12, 14, 8, 8, atk ? '#fff08a' : '#e05cd0');
   px(ctx, 14, 16, 4, 4, '#ffd2f8');
   px(ctx, 11, 26, 10, 3, '#2d1838');
 }
@@ -104,26 +111,24 @@ function paintHivePod(ctx: CanvasRenderingContext2D, animState: number, frameIdx
 function paintVoidWeaver(ctx: CanvasRenderingContext2D, animState: number, frameIdx: number): void {
   const f = frameIdx & 1;
   const hit = animState === ENTITY_ANIM_STATE.HIT;
+  const atk = animState === ENTITY_ANIM_STATE.ATTACK || animState === ENTITY_ANIM_STATE.CAST;
   if (animState === ENTITY_ANIM_STATE.DEAD) {
     px(ctx, 4, 24, 24, 6, '#281145');
     px(ctx, 10, 22, 12, 3, '#b86bff');
     return;
   }
-  const floatY = f === 1 ? -2 : 0;
-  // Swaying tendrils
+  const floatY = atk ? -3 : f === 1 ? -2 : 0;
   px(ctx, 8, 22 + floatY, 3, 8, '#36195c');
   px(ctx, 14, 23 + floatY, 4, 8, '#481f7a');
   px(ctx, 21, 22 + floatY, 3, 8, '#36195c');
-  // Outer ringed crown
-  ctx.strokeStyle = '#a855ff';
+  ctx.strokeStyle = atk ? '#ff6cf8' : '#a855ff';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(16, 12 + floatY, 13, 5, -0.15, 0, Math.PI * 2);
+  ctx.ellipse(16, 12 + floatY, atk ? 15 : 13, 5, -0.15, 0, Math.PI * 2);
   ctx.stroke();
-  // Floating core body
   px(ctx, 9, 6 + floatY, 14, 16, '#140826');
   px(ctx, 10, 7 + floatY, 12, 14, hit ? '#ffc2e6' : '#321459');
-  px(ctx, 12, 10 + floatY, 8, 8, '#c048ff');
+  px(ctx, 12, 10 + floatY, 8, 8, atk ? '#ffe066' : '#c048ff');
   px(ctx, 14, 12 + floatY, 4, 4, '#7cf8ff');
 }
 

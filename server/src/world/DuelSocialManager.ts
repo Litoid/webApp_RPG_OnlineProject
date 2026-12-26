@@ -183,22 +183,81 @@ export class DuelSocialManager {
     players.animUntilTick[casterSlot] = (currentTick + 4) >>> 0;
     players.dirtyMask[casterSlot] = 1;
     const derived = players.prog.getDerivedStats(casterSlot);
-    const isCrit = rollCrit(derived.critPct);
-    const dmg = Math.max(5, isCrit ? Math.floor((derived.atk * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : derived.atk);
+    return this.applyDuelDamage(
+      casterSlot,
+      targetSlot,
+      players,
+      0,
+      Math.max(5, derived.atk),
+      derived.critPct,
+      rollCrit,
+      cb,
+    );
+  }
+
+  executeDuelSkillDamage(
+    casterSlot: number,
+    targetSlot: number,
+    players: PlayerPool,
+    mapId: number,
+    skillId: number,
+    baseDamage: number,
+    critPct: number,
+    rollCrit: (pct: number) => boolean,
+    cb: CombatCallbacks,
+  ): boolean {
+    if ((players.prog.mapId[targetSlot] ?? 0) !== mapId) return false;
+    return this.applyDuelDamage(
+      casterSlot,
+      targetSlot,
+      players,
+      skillId,
+      Math.max(5, baseDamage),
+      critPct,
+      rollCrit,
+      cb,
+    );
+  }
+
+  private applyDuelDamage(
+    casterSlot: number,
+    targetSlot: number,
+    players: PlayerPool,
+    skillId: number,
+    baseDamage: number,
+    critPct: number,
+    rollCrit: (pct: number) => boolean,
+    cb: CombatCallbacks,
+  ): boolean {
+    const isCrit = rollCrit(critPct);
+    const dmg = Math.max(
+      5,
+      isCrit ? Math.floor((baseDamage * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : baseDamage,
+    );
     const prevHp = players.hp[targetSlot] ?? 1;
-    const nextHp = prevHp - dmg <= 1 ? 1 : prevHp - dmg;
+    const lethal = prevHp - dmg <= 1;
+    const nextHp = lethal ? 1 : prevHp - dmg;
     players.hp[targetSlot] = nextHp;
     players.dirtyMask[targetSlot] = 1;
     cb.emitCombatEvent(
       players.entityId[casterSlot] ?? 0,
       players.entityId[targetSlot] ?? 0,
-      0,
+      skillId,
       -(prevHp - nextHp),
       nextHp,
       isCrit ? COMBAT_EVENT_FLAG_BITS.CRITICAL_HIT : 0,
     );
-    if (prevHp - dmg <= 1) {
+    if (lethal) {
       this.clearPlayer(targetSlot);
+      // Restore both players to full HP without death penalty or disappearing
+      players.hp[casterSlot] = players.maxHp[casterSlot] ?? 200;
+      players.hp[targetSlot] = players.maxHp[targetSlot] ?? 200;
+      players.dead[casterSlot] = 0;
+      players.dead[targetSlot] = 0;
+      players.animState[casterSlot] = ENTITY_ANIM_STATE.IDLE;
+      players.animState[targetSlot] = ENTITY_ANIM_STATE.IDLE;
+      players.dirtyMask[casterSlot] = 1;
+      players.dirtyMask[targetSlot] = 1;
       if (cb.onDuelEnded !== undefined) cb.onDuelEnded(casterSlot, targetSlot);
     }
     return true;

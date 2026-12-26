@@ -9,7 +9,6 @@ import {
   MAP_ID,
   MAX_ACTIVE_PLAYERS,
   MAX_INVENTORY_SLOTS,
-  MOVE_TICKS_PER_TILE,
   SAFE_ZONE_HP_REGEN_PER_SEC,
   SAFE_ZONE_SP_REGEN_PER_SEC,
   SESSION_STATE,
@@ -25,12 +24,14 @@ import {
   type InventoryEntry,
   type SessionStateCode,
 } from '@rpg/shared';
+import type { MonsterPool } from './MonsterPool.js';
 import {
   addInventoryItemToBuffer,
   applyLoadedInventoryToBuffer,
   collectInventoryEntriesFromBuffer,
   copyInventoryPackedFromBuffer,
 } from './PlayerInventory.js';
+import { stepPlayerContinuousMove } from './PlayerMovementPhysics.js';
 import { PlayerProgression } from './PlayerProgression.js';
 
 export const PLAYER_ENTITY_ID_BASE = 1;
@@ -44,6 +45,9 @@ export class PlayerPool {
   readonly entityId: Uint16Array;
   readonly tx: Uint8Array;
   readonly ty: Uint8Array;
+  readonly fx: Float32Array;
+  readonly fy: Float32Array;
+  readonly running: Uint8Array;
   readonly targetTx: Uint8Array;
   readonly targetTy: Uint8Array;
   readonly moveCooldown: Uint8Array;
@@ -82,6 +86,9 @@ export class PlayerPool {
     this.entityId = new Uint16Array(capacity);
     this.tx = new Uint8Array(capacity);
     this.ty = new Uint8Array(capacity);
+    this.fx = new Float32Array(capacity);
+    this.fy = new Float32Array(capacity);
+    this.running = new Uint8Array(capacity);
     this.targetTx = new Uint8Array(capacity);
     this.targetTy = new Uint8Array(capacity);
     this.moveCooldown = new Uint8Array(capacity);
@@ -115,6 +122,7 @@ export class PlayerPool {
     for (let i = 0; i < capacity; i++) {
       this.entityId[i] = PLAYER_ENTITY_ID_BASE + i;
       this.aoiPrevBucket[i] = -1;
+      this.running[i] = 1;
     }
   }
 
@@ -129,6 +137,9 @@ export class PlayerPool {
         this.state[i] = SESSION_STATE.ACTIVE;
         this.tx[i] = TOWN_SPAWN_TX;
         this.ty[i] = TOWN_SPAWN_TY;
+        this.fx[i] = TOWN_SPAWN_TX;
+        this.fy[i] = TOWN_SPAWN_TY;
+        this.running[i] = 1;
         this.targetTx[i] = TOWN_SPAWN_TX; this.targetTy[i] = TOWN_SPAWN_TY;
         this.moveCooldown[i] = 0; this.facing[i] = 4; this.animState[i] = ENTITY_ANIM_STATE.IDLE;
         this.hp[i] = BASE_PLAYER_MAX_HP; this.maxHp[i] = BASE_PLAYER_MAX_HP;
@@ -240,6 +251,8 @@ export class PlayerPool {
     this.sp[slotIndex] = this.maxSp[slotIndex] ?? BASE_PLAYER_MAX_SP;
     this.tx[slotIndex] = TOWN_SPAWN_TX;
     this.ty[slotIndex] = TOWN_SPAWN_TY;
+    this.fx[slotIndex] = TOWN_SPAWN_TX;
+    this.fy[slotIndex] = TOWN_SPAWN_TY;
     this.targetTx[slotIndex] = TOWN_SPAWN_TX;
     this.targetTy[slotIndex] = TOWN_SPAWN_TY;
     this.dead[slotIndex] = 0;
@@ -249,6 +262,17 @@ export class PlayerPool {
     this.animState[slotIndex] = ENTITY_ANIM_STATE.IDLE;
     this.wakeGraceUntilTick[slotIndex] = (currentTick + WAKE_GRACE_TICKS) >>> 0;
     this.dirtyMask[slotIndex] = 1;
+  }
+
+  setPosition(slotIndex: number, tx: number, ty: number): void {
+    const safeTx = clampTile(tx);
+    const safeTy = clampTile(ty);
+    this.tx[slotIndex] = safeTx;
+    this.ty[slotIndex] = safeTy;
+    this.fx[slotIndex] = safeTx;
+    this.fy[slotIndex] = safeTy;
+    this.targetTx[slotIndex] = safeTx;
+    this.targetTy[slotIndex] = safeTy;
   }
 
   stepVitalsRegen(currentTick: number, onVitalsChanged: (slot: number) => void): void {
@@ -293,6 +317,8 @@ export class PlayerPool {
     onVitalsChanged?: (slot: number) => void,
     onEnteredSafeZone?: (slot: number) => void,
     isBlockedTile?: (mapId: number, tx: number, ty: number) => boolean,
+    monsters?: MonsterPool,
+    unlockedDoorMask: number = 0,
   ): void {
     for (let i = 0; i < this.capacity; i++) {
       if ((this.active[i] ?? 0) === 0 || (this.state[i] ?? 0) !== SESSION_STATE.ACTIVE || (this.dead[i] ?? 0) === 1) continue;
@@ -304,43 +330,15 @@ export class PlayerPool {
           this.dirtyMask[i] = 1;
         }
       }
-      const cx = this.tx[i] ?? TOWN_SPAWN_TX;
-      const cy = this.ty[i] ?? TOWN_SPAWN_TY;
-      const gx = this.targetTx[i] ?? cx;
-      const gy = this.targetTy[i] ?? cy;
-      if (cx !== gx || cy !== gy) {
-        const cd = this.moveCooldown[i] ?? 0;
-        if (cd > 0) {
-          this.moveCooldown[i] = cd - 1;
-        } else {
-          const mapId = this.prog.mapId[i] ?? MAP_ID.NEBULA_OUTPOST;
-          const wasSafe = isSafeTileOnMap(mapId, cx, cy);
-          const dx = gx > cx ? 1 : gx < cx ? -1 : 0;
-          const dy = gy > cy ? 1 : gy < cy ? -1 : 0;
-          const nx = cx + dx;
-          const ny = cy + dy;
-          if (isBlockedTile !== undefined && isBlockedTile(mapId, nx, ny)) {
-            this.targetTx[i] = cx;
-            this.targetTy[i] = cy;
-            this.animState[i] = ENTITY_ANIM_STATE.IDLE;
-            this.dirtyMask[i] = 1;
-            continue;
-          }
-          this.tx[i] = nx;
-          this.ty[i] = ny;
-          this.facing[i] = computeFacingDirection(dx, dy);
-          this.animState[i] = ENTITY_ANIM_STATE.WALK;
-          this.moveCooldown[i] = MOVE_TICKS_PER_TILE - 1;
-          this.dirtyMask[i] = 1;
-          markPersistenceDirty(i);
-          if (!wasSafe && isSafeTileOnMap(mapId, nx, ny) && onEnteredSafeZone !== undefined) {
-            onEnteredSafeZone(i);
-          }
-        }
-      } else if ((this.animState[i] ?? 0) === ENTITY_ANIM_STATE.WALK) {
-        this.animState[i] = ENTITY_ANIM_STATE.IDLE;
-        this.dirtyMask[i] = 1;
-      }
+      stepPlayerContinuousMove(
+        this,
+        i,
+        markPersistenceDirty,
+        onEnteredSafeZone,
+        isBlockedTile,
+        monsters,
+        unlockedDoorMask,
+      );
     }
     this.stepVitalsRegen(currentTick, onVitalsChanged ?? (() => {}));
   }
@@ -375,6 +373,9 @@ export class PlayerPool {
     const graceUntil = this.wakeGraceUntilTick[slotIndex] ?? 0;
     if (graceUntil > 0 && !isTickReached(currentTick, graceUntil)) {
       flags |= ENTITY_FLAG_BITS.WAKE_GRACE;
+    }
+    if ((this.running[slotIndex] ?? 1) === 1) {
+      flags |= ENTITY_FLAG_BITS.RUNNING;
     }
     out.entityId = this.entityId[slotIndex] ?? 0;
     out.kind = ENTITY_KIND.PLAYER;

@@ -2,13 +2,11 @@
 import { getSpellById } from '@rpg/shared';
 import {
   drawAimMarker,
-  drawFirstAidEffect,
   drawJellyPopEffect,
   drawMagicCircle,
-  drawMagnumBreakEffect,
   drawMonsterSlashEffect,
   drawProjectileBolt,
-  drawSoulBoltEffect,
+  drawSpellImpactVfx,
   drawTelegraphShape,
 } from './CombatEffects.js';
 import {
@@ -54,8 +52,8 @@ const MAX_BANNERS = 16;
 const MAX_EFFECTS = 32;
 const MAX_CASTS = 24;
 const MAX_PROJ = 24;
-const EFFECT_MONSTER_SLASH = 10;
-const EFFECT_JELLY_POP = 11;
+const EFFECT_MONSTER_SLASH = 101;
+const EFFECT_JELLY_POP = 102;
 
 // ===== COMBAT VFX LAYER =====
 export class CombatVfxLayer {
@@ -166,7 +164,7 @@ export class CombatVfxLayer {
     if (isHeal || skillId === 2) {
       this.spawnSkillEffect(dstX, dstY, 2, nowMs);
       this.spawnSkillBanner(srcX, srcY, 2, nowMs);
-    } else if (skillId === 1 || skillId === 3) {
+    } else if (skillId >= 1 && skillId <= 14) {
       this.spawnSkillEffect(dstX, dstY, skillId, nowMs);
       this.spawnSkillBanner(srcX, srcY, skillId, nowMs);
     } else {
@@ -221,8 +219,14 @@ export class CombatVfxLayer {
 
   spawnSkillBanner(wx: number, wy: number, skillId: number, nowMs: number): void {
     const spell = getSpellById(skillId);
-    const label = spell ? `${spell.name} !!` : skillId === 2 ? 'First Aid !!' : skillId === 3 ? 'Magnum Break !!' : 'Soul Bolt !!';
-    const color = skillId === 2 ? '#80ffaa' : skillId === 3 ? '#ff9f5e' : '#8ed6ff';
+    const label = spell ? `${spell.name} !!` : skillId === 2 ? 'Nano Mend !!' : skillId === 3 ? 'Solar Nova !!' : 'Astral Bolt !!';
+    const color = skillId === 2 ? '#80ffaa' : skillId === 3 || skillId === 4 || skillId === 13 ? '#ff9f5e' : skillId >= 10 && skillId <= 12 ? '#d28aff' : '#8ed6ff';
+    for (let i = 0; i < MAX_BANNERS; i++) {
+      const slot = this.banners[i];
+      if (slot && slot.active && slot.label === label && Math.abs(nowMs - slot.startedAtMs) < 120) {
+        return;
+      }
+    }
     for (let i = 0; i < MAX_BANNERS; i++) {
       const slot = this.banners[i];
       if (slot && !slot.active) {
@@ -267,9 +271,9 @@ export class CombatVfxLayer {
         const tg = store.telegraphs[i]!;
         const sp = proj.worldToScreen(tg.srcTx, tg.srcTy, 0, this.pt);
         const dp = proj.worldToScreen(tg.dstTx, tg.dstTy, 0, this.pt2);
-        const progress = (nowMs - tg.startMs) / Math.max(100, tg.durationMs);
+        const progress = Math.max(0, (nowMs - tg.startMs) / Math.max(100, tg.durationMs));
         if (progress <= 1.08) {
-          drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), progress);
+          drawTelegraphShape(ctx, tg.shape, tg.color, sp.x, sp.y, dp.x, dp.y, Math.max(18, tg.radius * scale), Math.min(1, progress));
         }
       }
     }
@@ -280,7 +284,7 @@ export class CombatVfxLayer {
       const sp = proj.worldToScreen(selfPos.x, selfPos.y, 0, this.pt);
       const dp = proj.worldToScreen(store.aimTx ?? this.hoverTx, store.aimTy ?? this.hoverTy, 0, this.pt2);
       const r = spDef ? Math.max(1, spDef.aoeRadiusTiles) * scale : scale * 1.5;
-      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, r);
+      drawAimMarker(ctx, sp.x, sp.y, dp.x, dp.y, spDef ? spDef.shape : 0, Math.max(8, r));
     }
 
     // Soft expanding destination circle ripple on move
@@ -289,16 +293,16 @@ export class CombatVfxLayer {
       if (age >= 480) {
         this.ripple.active = false;
       } else {
-        const t = age / 480;
+        const t = Math.max(0, Math.min(1, age / 480));
         const p = proj.worldToScreen(this.ripple.tx, this.ripple.ty, 0, this.pt);
-        const r = scale * (0.18 + t * 0.56);
+        const r = Math.max(2, scale * (0.18 + t * 0.56));
         ctx.save();
         ctx.strokeStyle = `rgba(98, 255, 198, ${(1 - t) * 0.85})`;
         ctx.lineWidth = 2.0;
-        ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.56, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, r, Math.max(1, r * 0.56), 0, 0, Math.PI * 2); ctx.stroke();
         ctx.strokeStyle = `rgba(148, 232, 255, ${(1 - t) * 0.45})`;
         ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.62, r * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, Math.max(1, r * 0.62), Math.max(1, r * 0.34), 0, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
     }
@@ -312,7 +316,7 @@ export class CombatVfxLayer {
         const ent = store.getEntityById(c.entityId);
         if (!ent) { c.active = false; continue; }
         const p = proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
-        drawMagicCircle(ctx, p.x, p.y, scale, c.skillId, age / c.durationMs, nowMs);
+        drawMagicCircle(ctx, p.x, p.y, scale, c.skillId, Math.max(0, Math.min(1, age / c.durationMs)), nowMs);
       }
     }
   }
@@ -328,7 +332,8 @@ export class CombatVfxLayer {
       if (!pr || !pr.active) continue;
       const t = (nowMs - pr.startedAtMs) / pr.durationMs;
       if (t >= 1) { pr.active = false; continue; }
-      const p = proj.worldToScreen(pr.srcX + (pr.dstX - pr.srcX) * t, pr.srcY + (pr.dstY - pr.srcY) * t, 0.7, this.pt);
+      const ct = Math.max(0, t);
+      const p = proj.worldToScreen(pr.srcX + (pr.dstX - pr.srcX) * ct, pr.srcY + (pr.dstY - pr.srcY) * ct, 0.7, this.pt);
       drawProjectileBolt(ctx, p.x, p.y, pr.color, 5.5);
     }
     if (store) {
@@ -346,13 +351,11 @@ export class CombatVfxLayer {
       if (!fx || !fx.active) continue;
       const age = nowMs - fx.startedAtMs;
       if (age >= fx.durationMs) { fx.active = false; continue; }
-      const t = age / fx.durationMs;
+      const t = Math.max(0, Math.min(1, age / fx.durationMs));
       const p = proj.worldToScreen(fx.wx, fx.wy, 0, this.pt);
-      if (fx.kind === 1) drawSoulBoltEffect(ctx, p.x, p.y, scale, t);
-      else if (fx.kind === 2) drawFirstAidEffect(ctx, p.x, p.y, scale, t);
-      else if (fx.kind === 3) drawMagnumBreakEffect(ctx, p.x, p.y, scale, t);
-      else if (fx.kind === EFFECT_MONSTER_SLASH) drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
-      else drawJellyPopEffect(ctx, p.x, p.y, scale, t);
+      if (fx.kind === EFFECT_MONSTER_SLASH) drawMonsterSlashEffect(ctx, p.x, p.y, scale, t);
+      else if (fx.kind === EFFECT_JELLY_POP) drawJellyPopEffect(ctx, p.x, p.y, scale, t);
+      else drawSpellImpactVfx(ctx, p.x, p.y, scale, t, fx.kind);
     }
   }
 }

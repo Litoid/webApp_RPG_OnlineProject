@@ -155,7 +155,7 @@ export class SnapshotBroadcaster {
               break;
             }
           }
-          if (!stillVisible) this.removeScratch.push(id);
+          if (!stillVisible && id !== viewerId) this.removeScratch.push(id);
         }
         for (let n = 0; n < count; n++) {
           prevIds[n] = this.slotVisibleNext[n] ?? 0;
@@ -176,17 +176,25 @@ export class SnapshotBroadcaster {
 
   private queryAndFillRecords(slotIndex: number, viewerId: number, currentTick: number): number {
     const viewerMap = this.players.prog.mapId[slotIndex] ?? MAP_ID.NEBULA_OUTPOST;
+    this.upsertScratch.length = 0;
+    let writeIdx = 0;
+    const selfRec = this.recordPool[writeIdx];
+    if (selfRec !== undefined) {
+      this.players.fillEntityRecord(slotIndex, currentTick, selfRec);
+      this.slotVisibleNext[writeIdx] = selfRec.entityId;
+      this.upsertScratch.push(selfRec);
+      writeIdx += 1;
+    }
     const count = this.spatialGrid.query3x3(
       this.players.tx[slotIndex] ?? 0,
       this.players.ty[slotIndex] ?? 0,
       this.queryHandles,
     );
-    this.upsertScratch.length = 0;
-    let writeIdx = 0;
     for (let i = 0; i < count; i++) {
       const handle = this.queryHandles[i] ?? 0;
       const kind = handle >>> HANDLE_KIND_SHIFT;
       const idx = handle & HANDLE_INDEX_MASK;
+      if (kind === HANDLE_KIND_PLAYER && idx === slotIndex) continue;
       const rec = this.recordPool[writeIdx];
       if (rec === undefined) break;
       if (kind === HANDLE_KIND_PLAYER) {

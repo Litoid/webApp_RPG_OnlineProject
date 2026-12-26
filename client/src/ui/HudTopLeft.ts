@@ -59,7 +59,7 @@ export class HudTopLeft {
   private lastMood: PortraitMood | '' = '';
   private lastClassId = -1;
   private lastGender = -1;
-  private playerName = 'Novice';
+  private playerName = 'Starfarer';
 
   constructor(store: WorldStateStore, actions: HudTopLeftActions) {
     this.store = store;

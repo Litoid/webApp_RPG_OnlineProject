@@ -12,6 +12,13 @@ export interface TileCoord {
   ty: number;
 }
 
+const MIN_TILT = 0.36;
+const MAX_TILT = 0.88;
+const DEFAULT_TILT = 0.54;
+const MIN_ZOOM = 0.6;
+const MAX_ZOOM = 2.0;
+
+// ===== ISOMETRIC PROJECTION (360° YAW + TILT + ZOOM) =====
 export class IsoProjection {
   camX = TOWN_SPAWN_TX;
   camY = TOWN_SPAWN_TY;
@@ -22,7 +29,7 @@ export class IsoProjection {
 
   private cosYaw = Math.cos(Math.PI / 4);
   private sinYaw = Math.sin(Math.PI / 4);
-  private readonly tiltRatio = 0.56;
+  private tiltRatio = DEFAULT_TILT;
   private readonly baseTileSize = 36;
 
   setViewport(width: number, height: number): void {
@@ -40,8 +47,20 @@ export class IsoProjection {
     this.setYaw(this.yawRad + deltaRad);
   }
 
+  setTiltRatio(ratio: number): void {
+    this.tiltRatio = Math.max(MIN_TILT, Math.min(MAX_TILT, ratio));
+  }
+
+  adjustTilt(delta: number): void {
+    this.setTiltRatio(this.tiltRatio + delta);
+  }
+
+  getTiltRatio(): number {
+    return this.tiltRatio;
+  }
+
   setZoom(nextZoom: number): void {
-    this.zoom = Math.max(0.55, Math.min(2.2, nextZoom));
+    this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
   }
 
   zoomBy(factor: number): void {

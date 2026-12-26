@@ -4,6 +4,7 @@ import {
   HAIR_COLOR_SPECS,
   OUTFIT_PALETTE_SPECS,
 } from '@rpg/shared';
+import { drawHairstyleOverlay } from './HairstyleOverlay.js';
 
 // ===== SHEET SLICING =====
 export function sliceSpriteGrid(
@@ -40,71 +41,97 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const max = Math.max(rn, gn, bn);
   const min = Math.min(rn, gn, bn);
   const l = (max + min) * 0.5;
-  if (max === min) {
-    return [0, 0, l];
-  }
+  if (max === min) return [0, 0, l];
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
   let h = 0;
-  if (max === rn) {
-    h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
-  } else if (max === gn) {
-    h = ((bn - rn) / d + 2) / 6;
-  } else {
-    h = ((rn - gn) / d + 4) / 6;
-  }
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+  else h = ((rn - gn) / d + 4) / 6;
   return [h * 360, s, l];
 }
 
-function hueToRgb(p: number, q: number, t: number): number {
-  let tt = t;
-  if (tt < 0) tt += 1;
-  if (tt > 1) tt -= 1;
-  if (tt < 1 / 6) return p + (q - p) * 6 * tt;
-  if (tt < 1 / 2) return q;
-  if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
-  return p;
+function getLuminance(r: number, g: number, b: number): number {
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 }
 
-function hslToRgb(hDeg: number, s: number, l: number): [number, number, number] {
-  const h = (((hDeg % 360) + 360) % 360) / 360;
-  const sc = Math.max(0, Math.min(1, s));
-  const lc = Math.max(0, Math.min(1, l));
-  if (sc === 0) {
-    const v = Math.round(lc * 255);
-    return [v, v, v];
-  }
-  const q = lc < 0.5 ? lc * (1 + sc) : lc + sc - lc * sc;
-  const p = 2 * lc - q;
-  const r = Math.round(hueToRgb(p, q, h + 1 / 3) * 255);
-  const g = Math.round(hueToRgb(p, q, h) * 255);
-  const b = Math.round(hueToRgb(p, q, h - 1 / 3) * 255);
-  return [r, g, b];
+function blendTowardTargetRgb(
+  lum: number,
+  targetR: number,
+  targetG: number,
+  targetB: number,
+  strength: number,
+): [number, number, number] {
+  const tLum = Math.max(0.08, getLuminance(targetR, targetG, targetB));
+  // Preserve highlight & shadow contrast smoothly around target RGB
+  const gain = Math.max(0.35, Math.min(1.65, lum / tLum));
+  const scaledR = Math.min(255, targetR * gain);
+  const scaledG = Math.min(255, targetG * gain);
+  const scaledB = Math.min(255, targetB * gain);
+  const hiLift = lum > 0.78 ? (lum - 0.78) * 185 : 0;
+  const nr = scaledR + (hiLift - scaledR * 0.08) * (lum > 0.78 ? 1 : 0);
+  const ng = scaledG + (hiLift - scaledG * 0.08) * (lum > 0.78 ? 1 : 0);
+  const nb = scaledB + (hiLift - scaledB * 0.08) * (lum > 0.78 ? 1 : 0);
+  const s = Math.max(0, Math.min(1, strength));
+  return [
+    Math.round(Math.max(0, Math.min(255, nr * s + lum * 255 * (1 - s)))),
+    Math.round(Math.max(0, Math.min(255, ng * s + lum * 255 * (1 - s)))),
+    Math.round(Math.max(0, Math.min(255, nb * s + lum * 255 * (1 - s)))),
+  ];
 }
 
 // ===== PIXEL CLASSIFICATION =====
-function isSkinPixel(r: number, g: number, b: number): boolean {
-  const isPeachSkin =
-    r >= 195 &&
-    g >= 140 &&
-    b >= 105 &&
-    r > g &&
-    g > b &&
-    r - b <= 95 &&
-    g - b <= 58;
-  const isPaleHighlight = r >= 232 && g >= 196 && b >= 165;
-  return isPeachSkin || isPaleHighlight;
+function isNeutralOrOutline(r: number, g: number, b: number, sat: number, lum: number): boolean {
+  if (lum <= 0.11) return true; // Dark anime ink outline
+  if (lum >= 0.91 && sat <= 0.16) return true; // Pure specular white / eye glints
+  void r; void g; void b;
+  return false;
 }
 
-function isHairPixel(r: number, g: number, b: number, hue: number, sat: number, light: number): boolean {
-  return (
-    hue >= 16 &&
-    hue <= 66 &&
-    sat >= 0.26 &&
-    light >= 0.2 &&
-    light <= 0.9 &&
-    r - b >= 40
-  );
+function isSkinPixel(r: number, g: number, b: number, hue: number, sat: number, lum: number): boolean {
+  // Tight warm peach/beige protection (hue 10..42, low-to-mid saturation)
+  const inSkinHue = hue >= 10 && hue <= 42;
+  const isWarmPeach =
+    inSkinHue &&
+    r > g &&
+    g > b &&
+    sat >= 0.14 &&
+    sat <= 0.56 &&
+    lum >= 0.52 &&
+    lum <= 0.94 &&
+    r - b <= 98 &&
+    g - b <= 56;
+  const isPaleFace = r >= 224 && g >= 186 && b >= 158 && r >= g && g >= b - 4 && sat <= 0.42;
+  return isWarmPeach || isPaleFace;
+}
+
+function isHairPixel(r: number, g: number, b: number, hue: number, sat: number, lum: number): boolean {
+  // Broad warm/gold/amber/brown/silver-tinted hair capture across highlights & shadows
+  const isWarmHair = hue >= 12 && hue <= 72 && sat >= 0.22 && lum >= 0.14 && lum <= 0.89 && r - b >= 28;
+  const isBrightHairHighlight = hue >= 24 && hue <= 68 && lum >= 0.62 && lum <= 0.9 && r - b >= 32;
+  const isWarmShadow = hue >= 8 && hue <= 52 && sat >= 0.28 && lum >= 0.13 && lum <= 0.42 && r > b + 16;
+  void g;
+  return isWarmHair || isBrightHairHighlight || isWarmShadow;
+}
+
+function bakeHairstyleOnFrames(
+  frames: HTMLCanvasElement[],
+  hairStyle: number,
+  hairColor: number,
+): void {
+  if (hairStyle <= 0) return;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    if (!frame) continue;
+    const ctx = frame.getContext('2d');
+    if (!ctx) continue;
+    const w = frame.width;
+    const h = frame.height;
+    const isBack = i === 6 || i === 7;
+    if (isBack && hairStyle === 0) continue;
+    const mirror = i === 4 || i === 5;
+    drawHairstyleOverlay(ctx, w * 0.5, h * 0.06, Math.min(w, h) * 0.96, hairStyle, hairColor, mirror, 0);
+  }
 }
 
 // ===== PALETTE SWAP CACHE =====
@@ -131,12 +158,11 @@ export class SpritePaletteSwapCache {
     const key = (gBit << 10) | (cId << 8) | (oPalette << 5) | (hStyle << 3) | hColor;
 
     const cached = this.cache.get(key);
-    if (cached) {
-      return cached;
-    }
+    if (cached) return cached;
 
     if (hColor === 0 && oPalette === 0) {
       const baseFrames = sliceSpriteGrid(baseImage, 4, 2);
+      bakeHairstyleOnFrames(baseFrames, hStyle, hColor);
       this.cache.set(key, baseFrames);
       return baseFrames;
     }
@@ -144,7 +170,7 @@ export class SpritePaletteSwapCache {
     const w = baseImage.width || 512;
     const h = baseImage.height || 256;
     const frameH = Math.max(1, h / 2);
-    const hairMaxY = Math.round(frameH * 0.62);
+    const hairMaxY = Math.round(frameH * 0.64);
 
     const off = document.createElement('canvas');
     off.width = w;
@@ -170,65 +196,38 @@ export class SpritePaletteSwapCache {
       const g = data[i + 1] ?? 0;
       const b = data[i + 2] ?? 0;
 
-      // Never recolor anime peach skin or pale highlight skin
-      if (isSkinPixel(r, g, b)) continue;
+      const [hue, sat] = rgbToHsl(r, g, b);
+      const lum = getLuminance(r, g, b);
+
+      // Protect outlines, eye whites, and skin tones strictly
+      if (isNeutralOrOutline(r, g, b, sat, lum)) continue;
+      if (isSkinPixel(r, g, b, hue, sat, lum)) continue;
 
       const localY = Math.floor(i / 4 / w) % frameH;
-      const [hue, sat, light] = rgbToHsl(r, g, b);
 
-      // 100% full hair capture in upper head/hair region
-      if (hColor !== 0 && localY < hairMaxY && isHairPixel(r, g, b, hue, sat, light)) {
-        let nextHue = hue + hairSpec.hueDeg;
-        let nextSat = sat * hairSpec.satMul;
-        let nextLight = light * hairSpec.lightMul;
-
-        if (hColor === 5) {
-          // Silver Moon: crisp cool silver-white
-          nextHue = 215;
-          nextSat = Math.min(0.14, sat * 0.25);
-          nextLight = Math.min(0.94, light * 1.18 + 0.12);
-        } else if (hColor === 6) {
-          // Obsidian Jet: deep natural charcoal-black with sheen
-          nextHue = 228;
-          nextSat = Math.min(0.16, sat * 0.18);
-          nextLight = Math.max(0.08, Math.min(0.42, light * 0.42));
-        }
-
-        const [nr, ng, nb] = hslToRgb(nextHue, nextSat, nextLight);
+      // Exact RGB target blend for hair (preserving highlights & shadows)
+      if (hColor !== 0 && localY < hairMaxY && isHairPixel(r, g, b, hue, sat, lum)) {
+        const strength = hColor === 5 ? 0.92 : hColor === 6 ? 0.96 : 0.95;
+        const [nr, ng, nb] = blendTowardTargetRgb(lum, hairSpec.r, hairSpec.g, hairSpec.b, strength);
         data[i] = nr;
         data[i + 1] = ng;
         data[i + 2] = nb;
         continue;
       }
 
-      // Rich outfit palette recolor across all 8 palettes
+      // Exact RGB target blend for outfit palettes
       if (oPalette !== 0) {
-        const inFighterOutfit = !isArcher && hue >= 190 && hue <= 255 && sat > 0.22;
-        const inArcherOutfit = isArcher && hue >= 125 && hue <= 195 && sat > 0.2;
+        const inFighterOutfit = !isArcher && hue >= 188 && hue <= 258 && sat >= 0.2;
+        const inArcherOutfit = isArcher && hue >= 122 && hue <= 198 && sat >= 0.18;
         if (inFighterOutfit || inArcherOutfit) {
-          let nextHue = hue + outfitSpec.hueDeg;
-          let nextSat = sat * outfitSpec.satMul;
-          let nextLight = light;
-
-          if (oPalette === 5) {
-            // Obsidian Gold: deep charcoal armor/tunic with subtle gold trim on bright edges
-            if (light > 0.62) {
-              nextHue = 44;
-              nextSat = 0.85;
-              nextLight = 0.62;
-            } else {
-              nextHue = 226;
-              nextSat = 0.16;
-              nextLight = Math.max(0.1, light * 0.52);
-            }
-          } else if (oPalette === 6) {
-            // Pearl Paladin: crisp bright ivory-silver
-            nextHue = 218;
-            nextSat = 0.14;
-            nextLight = Math.min(0.95, light * 1.24 + 0.16);
+          let tr = outfitSpec.r;
+          let tg = outfitSpec.g;
+          let tb = outfitSpec.b;
+          if (oPalette === 5 && lum > 0.64) {
+            // Obsidian Gold: gold trim on bright edges
+            tr = 232; tg = 192; tb = 88;
           }
-
-          const [nr, ng, nb] = hslToRgb(nextHue, nextSat, nextLight);
+          const [nr, ng, nb] = blendTowardTargetRgb(lum, tr, tg, tb, 0.94);
           data[i] = nr;
           data[i + 1] = ng;
           data[i + 2] = nb;
@@ -238,67 +237,21 @@ export class SpritePaletteSwapCache {
 
     ctx.putImageData(imgData, 0, 0);
     const frames = sliceSpriteGrid(off, 4, 2);
+    bakeHairstyleOnFrames(frames, hStyle, hColor);
     this.cache.set(key, frames);
     return frames;
   }
 }
 
-// ===== HAIR STYLE ACCENTS =====
+// ===== BACKWARD-COMPATIBLE ACCENT EXPORT =====
 export function drawHairStyleAccent(
   ctx: CanvasRenderingContext2D,
   cx: number,
   topY: number,
   scale: number,
   hairStyle: number,
-  hairHex: string,
+  _hairHex: string,
   nowMs: number,
 ): void {
-  if (hairStyle <= 0) return;
-  ctx.save();
-  if (hairStyle === 1) {
-    // Star Bandana ribbon
-    ctx.strokeStyle = hairHex;
-    ctx.lineWidth = Math.max(2, scale * 0.065);
-    ctx.beginPath();
-    ctx.moveTo(cx - scale * 0.2, topY + scale * 0.22);
-    ctx.quadraticCurveTo(cx, topY + scale * 0.14, cx + scale * 0.2, topY + scale * 0.22);
-    ctx.stroke();
-    ctx.fillStyle = '#ffe878';
-    ctx.beginPath();
-    ctx.arc(cx + scale * 0.16, topY + scale * 0.2, Math.max(2.2, scale * 0.055), 0, Math.PI * 2);
-    ctx.fill();
-  } else if (hairStyle === 2) {
-    // Golden Crown Ribbon
-    const y = topY + scale * 0.11;
-    const hw = scale * 0.17;
-    ctx.fillStyle = '#f8d25a';
-    ctx.strokeStyle = '#6c4912';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(cx - hw, y + scale * 0.08);
-    ctx.lineTo(cx - hw * 0.85, y - scale * 0.05);
-    ctx.lineTo(cx - hw * 0.25, y + scale * 0.02);
-    ctx.lineTo(cx, y - scale * 0.1);
-    ctx.lineTo(cx + hw * 0.25, y + scale * 0.02);
-    ctx.lineTo(cx + hw * 0.85, y - scale * 0.05);
-    ctx.lineTo(cx + hw, y + scale * 0.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else {
-    // Floating Astral Halo
-    const hover = Math.sin(nowMs * 0.005) * 2.2;
-    const hy = topY - scale * 0.04 + hover;
-    ctx.strokeStyle = 'rgba(130, 240, 255, 0.92)';
-    ctx.lineWidth = Math.max(1.8, scale * 0.048);
-    ctx.beginPath();
-    ctx.ellipse(cx, hy, scale * 0.24, scale * 0.075, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = hairHex;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(cx, hy, scale * 0.17, scale * 0.05, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.restore();
+  drawHairstyleOverlay(ctx, cx, topY, scale, hairStyle, 0, false, nowMs);
 }

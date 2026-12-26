@@ -9,7 +9,7 @@ import {
   encodeC2SAllocStats, encodeC2SAuth, encodeC2SBasicAttack, encodeC2SChatEmote,
   encodeC2SCreateCharacter, encodeC2SGhostPark, encodeC2SInteract, encodeC2SMoveTarget,
   encodeC2SPartyOp, encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth,
-  encodeC2SRespawn, encodeC2SSetDifficulty, encodeC2SSocialOp, encodeC2SSpellbookOp, encodeC2SUseItem,
+  encodeC2SRespawn, encodeC2SSetDifficulty, encodeC2SSetMoveMode, encodeC2SSocialOp, encodeC2SSpellbookOp, encodeC2SUseItem,
   encodeC2SUseSkill, encodeC2SWarpDash,
   peekOpcode, type S2CRenewAckPacket,
 } from '@rpg/shared';
@@ -156,6 +156,9 @@ export class WsTransport {
   }
   sendSetDifficulty(difficulty: number): void {
     this.sendRaw(encodeC2SSetDifficulty(difficulty));
+  }
+  sendSetMoveMode(running: boolean): void {
+    this.sendRaw(encodeC2SSetMoveMode(running ? 1 : 0));
   }
   sendPartyOp(subOp: number, targetEntityId: number): void {
     this.sendRaw(encodeC2SPartyOp(subOp, targetEntityId));

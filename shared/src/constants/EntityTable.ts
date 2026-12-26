@@ -45,15 +45,23 @@ export const ENTITY_FLAG_BITS = {
   SAFE_ZONE: 0x08,
   WAKE_GRACE: 0x10,
   LOOT_LOCKED_SELF: 0x20,
+  RUNNING: 0x40,
+  VARIANT_SHIFT: 6,
+  VARIANT_MASK: 0xc0,
 } as const;
 
-// ===== MONSTER ARCHETYPES =====
+// ===== MONSTER ARCHETYPES & VARIANTS =====
 export const MONSTER_ARCHETYPE = {
   PORING: 1,
   DROPS: 2,
   POPORING: 3,
   CRAWLER: 4,
   GUNNER: 5,
+  NEBULA_SLIME: 1,
+  SOLAR_GLOB: 2,
+  VENOM_BLOB: 3,
+  VOID_CRAWLER: 4,
+  STAR_GUNNER: 5,
   HIVE_POD: 6,
   VOID_WEAVER: 7,
   HELL_ELITE: 8,
@@ -61,14 +69,76 @@ export const MONSTER_ARCHETYPE = {
 
 export type MonsterArchetype = (typeof MONSTER_ARCHETYPE)[keyof typeof MONSTER_ARCHETYPE];
 
+export const MONSTER_VARIANT = {
+  NORMAL: 0,
+  SWIFT_MINI: 1,
+  ALPHA_GIANT: 2,
+} as const;
+
+export type MonsterVariant = (typeof MONSTER_VARIANT)[keyof typeof MONSTER_VARIANT];
+
+export function getMonsterVariantScale(variant: number): number {
+  if (variant === MONSTER_VARIANT.SWIFT_MINI) {
+    return 0.72;
+  }
+  if (variant === MONSTER_VARIANT.ALPHA_GIANT) {
+    return 1.65;
+  }
+  return 1.0;
+}
+
+export function getMonsterFootprintRadius(archetype: number, variant: number): number {
+  let base = 0.55;
+  if (archetype === MONSTER_ARCHETYPE.VOID_WEAVER) {
+    base = 1.35;
+  } else if (archetype === MONSTER_ARCHETYPE.HELL_ELITE) {
+    base = 1.1;
+  } else if (archetype === MONSTER_ARCHETYPE.HIVE_POD) {
+    base = 0.85;
+  } else if (archetype === MONSTER_ARCHETYPE.VOID_CRAWLER || archetype === MONSTER_ARCHETYPE.STAR_GUNNER) {
+    base = 0.72;
+  }
+  return base * getMonsterVariantScale(variant);
+}
+
+export function getMonsterDisplayName(archetype: number, variant: number): string {
+  let baseName = 'Nebula Slime';
+  if (archetype === MONSTER_ARCHETYPE.SOLAR_GLOB) {
+    baseName = 'Solar Glob';
+  } else if (archetype === MONSTER_ARCHETYPE.VENOM_BLOB) {
+    baseName = 'Venom Blob';
+  } else if (archetype === MONSTER_ARCHETYPE.VOID_CRAWLER) {
+    baseName = 'Void Crawler';
+  } else if (archetype === MONSTER_ARCHETYPE.STAR_GUNNER) {
+    baseName = 'Star Gunner';
+  } else if (archetype === MONSTER_ARCHETYPE.HIVE_POD) {
+    baseName = 'Hive Pod';
+  } else if (archetype === MONSTER_ARCHETYPE.VOID_WEAVER) {
+    baseName = 'Void Weaver';
+  } else if (archetype === MONSTER_ARCHETYPE.HELL_ELITE) {
+    baseName = 'Abyssal Dreadnought';
+  }
+  if (variant === MONSTER_VARIANT.SWIFT_MINI) {
+    return `Swift ${baseName}`;
+  }
+  if (variant === MONSTER_VARIANT.ALPHA_GIANT) {
+    return `Alpha ${baseName}`;
+  }
+  return baseName;
+}
+
 // ===== ITEM IDS =====
 export const ITEM_ID = {
   JELLOPY: 1,
   RED_POTION: 2,
   GOLDEN_PORING_CARD: 3,
+  XENOGEL: 1,
+  NANO_MEDKIT: 2,
+  STARLIGHT_CORE_CARD: 3,
   MANA_CELL: 4,
   STAR_SHARD: 5,
   NOVICE_KNIFE: 6,
+  CADET_PULSEBLADE: 6,
   APPRENTICE_STAFF: 7,
   STARWOOD_STAFF: 8,
   HUNTER_BOW: 9,

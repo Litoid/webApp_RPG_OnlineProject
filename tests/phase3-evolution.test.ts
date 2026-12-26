@@ -339,15 +339,20 @@ describe('Phase 3 RO Progression, Combat & Multi-Zone Tests', () => {
       markDirty: () => {},
     };
 
-    // Healer NPC (id 1 in Starhaven Base)
+    // Healer NPC (id 1 in Starhaven Base) — reject from afar, succeed when walked close
     const healerNpc = MAP_TABLE[MAP_ID.STARHAVEN_BASE].npcs.find((n) => n.npcKind === NPC_KIND.HEALER)!;
+    assert.equal(zones.interact(players, drops, slot, NPC_ENTITY_ID_BASE + healerNpc.id, 0, 48, cb), false);
+    players.tx[slot] = healerNpc.tx + 1;
+    players.ty[slot] = healerNpc.ty;
     assert.equal(zones.interact(players, drops, slot, NPC_ENTITY_ID_BASE + healerNpc.id, 0, 50, cb), true);
     assert.ok(healedDelta > 0);
     assert.equal(players.hp[slot], players.maxHp[slot]);
 
-    // Kafra Warp NPC (id 2) -> warp to Void Vault (option = mapId 2)
-    const kafraNpc = MAP_TABLE[MAP_ID.STARHAVEN_BASE].npcs.find((n) => n.npcKind === NPC_KIND.KAFRA_WARP)!;
-    assert.equal(zones.interact(players, drops, slot, NPC_ENTITY_ID_BASE + kafraNpc.id, MAP_ID.VOID_VAULT, 60, cb), true);
+    // Gatekeeper Lyra (id 2) -> walk next to NPC, then warp to Void Vault (option = mapId 2)
+    const gateNpc = MAP_TABLE[MAP_ID.STARHAVEN_BASE].npcs.find((n) => n.npcKind === NPC_KIND.STARGATE_OFFICER)!;
+    players.tx[slot] = gateNpc.tx - 1;
+    players.ty[slot] = gateNpc.ty;
+    assert.equal(zones.interact(players, drops, slot, NPC_ENTITY_ID_BASE + gateNpc.id, MAP_ID.VOID_VAULT, 60, cb), true);
     assert.equal(warpedTo, MAP_ID.VOID_VAULT);
     assert.equal(players.prog.mapId[slot], MAP_ID.VOID_VAULT);
 

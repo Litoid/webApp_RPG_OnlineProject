@@ -5,6 +5,7 @@ import type {
   C2SCreateCharacterPacket,
   C2SPartyOpPacket,
   C2SSetDifficultyPacket,
+  C2SSetMoveModePacket,
   C2SSocialOpPacket,
   PartyMemberEntry,
   S2CCharacterProfilePacket,
@@ -86,6 +87,25 @@ export function decodeC2SSetDifficulty(bytes: Uint8Array): C2SSetDifficultyPacke
   }
   const v = createBinaryView(bytes);
   return { difficulty: v.getU8(1) };
+}
+
+export function encodeC2SSetMoveMode(running: number): Uint8Array {
+  const buf = new Uint8Array(PACKET_SIZE.C2S_SET_MOVE_MODE_BYTES);
+  const v = createBinaryView(buf);
+  v.setU8(0, C2S_OP.SET_MOVE_MODE);
+  v.setU8(1, running ? 1 : 0);
+  return buf;
+}
+
+export function decodeC2SSetMoveMode(bytes: Uint8Array): C2SSetMoveModePacket | null {
+  if (
+    bytes.byteLength !== PACKET_SIZE.C2S_SET_MOVE_MODE_BYTES ||
+    bytes[0] !== C2S_OP.SET_MOVE_MODE
+  ) {
+    return null;
+  }
+  const v = createBinaryView(bytes);
+  return { running: v.getU8(1) ? 1 : 0 };
 }
 
 export function encodeC2SPartyOp(subOp: number, targetEntityId: number): Uint8Array {

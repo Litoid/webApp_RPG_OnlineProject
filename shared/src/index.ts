@@ -59,45 +59,29 @@ export {
 } from './constants/SkillTable.js';
 
 export {
-  AUTH_FLAG_BITS,
-  COMBAT_EVENT_FLAG_BITS,
-  EMOTE_ID,
-  ENTITY_ANIM_STATE,
-  ENTITY_FLAG_BITS,
-  ENTITY_KIND,
-  ITEM_ID,
-  MONSTER_ARCHETYPE,
-  RARE_ITEM_THRESHOLD,
-  SOCIAL_ACTION,
-  TELEGRAPH_COLOR,
-  TELEGRAPH_SHAPE,
+  AUTH_FLAG_BITS, COMBAT_EVENT_FLAG_BITS, EMOTE_ID, ENTITY_ANIM_STATE,
+  ENTITY_FLAG_BITS, ENTITY_KIND, ITEM_ID, MONSTER_ARCHETYPE, MONSTER_VARIANT,
+  RARE_ITEM_THRESHOLD, SOCIAL_ACTION, TELEGRAPH_COLOR, TELEGRAPH_SHAPE,
+  getMonsterDisplayName, getMonsterFootprintRadius, getMonsterVariantScale,
   isRareItem,
-  type EmoteId,
-  type EntityAnimState,
-  type EntityKind,
-  type ItemId,
-  type MonsterArchetype,
-  type SocialActionType,
-  type TelegraphColor,
-  type TelegraphShape,
+  type EmoteId, type EntityAnimState, type EntityKind, type ItemId,
+  type MonsterArchetype, type MonsterVariant, type SocialActionType,
+  type TelegraphColor, type TelegraphShape,
 } from './constants/EntityTable.js';
 
 // ===== PHASE 3 TABLES & STATS =====
 export {
-  MAP_ID,
-  MAP_TABLE,
-  NPC_KIND,
-  VOID_WEAVER_SANCTUM_TX,
-  VOID_WEAVER_SANCTUM_TY,
-  getMapSpec,
-  isSafeTileOnMap,
-  type MapChestSpec,
-  type MapId,
-  type MapNpcSpec,
-  type MapPortalSpec,
-  type MapSpec,
-  type NpcKind,
+  MAP_ID, MAP_TABLE, NPC_KIND, VOID_WEAVER_SANCTUM_TX, VOID_WEAVER_SANCTUM_TY,
+  getMapSpec, isSafeTileOnMap,
+  type MapChestSpec, type MapId, type MapNpcSpec, type MapPortalSpec,
+  type MapSpec, type NpcKind,
 } from './constants/MapTable.js';
+
+export {
+  OUTPOST_WALLS, STARHAVEN_OBSTACLES, STARHAVEN_WALLS, VAULT_WALLS,
+  getMapObstacleCircles, getMapWallSegments, isMapWallBlocked,
+  type StaticObstacleCircle, type WallSegment,
+} from './constants/MapWalls.js';
 
 export {
   EQUIP_SLOT,
@@ -322,6 +306,7 @@ export type {
   C2SInteractPacket,
   C2SPartyOpPacket,
   C2SSetDifficultyPacket,
+  C2SSetMoveModePacket,
   C2SSocialOpPacket,
   C2SSpellbookOpPacket,
   C2SUseItemPacket,
@@ -342,6 +327,7 @@ export {
   decodeC2SCreateCharacter,
   decodeC2SPartyOp,
   decodeC2SSetDifficulty,
+  decodeC2SSetMoveMode,
   decodeC2SSocialOp,
   decodeS2CCharacterProfile,
   decodeS2CDungeonState,
@@ -350,6 +336,7 @@ export {
   encodeC2SCreateCharacter,
   encodeC2SPartyOp,
   encodeC2SSetDifficulty,
+  encodeC2SSetMoveMode,
   encodeC2SSocialOp,
   encodeS2CCharacterProfile,
   encodeS2CDungeonState,

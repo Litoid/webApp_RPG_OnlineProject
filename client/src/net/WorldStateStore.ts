@@ -88,6 +88,10 @@ export class WorldStateStore {
   selectedTargetId = 0;
   autoAttackTargetId = 0;
   duelOpponentId = 0;
+  duelActive = false;
+  running = true;
+  pendingInteractEntityId = 0;
+  pendingInteractKind = 0;
   freezeMode = false;
 
   // Phase 4: Character profile, Void Vault dungeon, Party, and Social state
@@ -230,47 +234,31 @@ export class WorldStateStore {
   }
 
   applyMapChange(pkt: S2CMapChangePacket): void {
-    this.currentMapId = pkt.mapId & 0xff;
-    this.selfTx = pkt.tx; this.selfTy = pkt.ty;
+    this.currentMapId = pkt.mapId & 0xff; this.selfTx = pkt.tx; this.selfTy = pkt.ty;
     this.telegraphs.length = 0; this.openedChests.clear();
     this.aimTx = -1; this.aimTy = -1; this.aimSpellId = 0;
-    this.clearEntities();
+    this.pendingInteractEntityId = 0; this.pendingInteractKind = 0; this.clearEntities();
   }
-
   applyFullSnapshot(tick: number, records: readonly EntityRecord[]): void {
-    this.clearEntities();
-    this.lastServerTick = tick >>> 0;
-    for (let i = 0; i < records.length; i++) {
-      const rec = records[i];
-      if (rec) this.upsertEntity(rec, true);
-    }
+    this.clearEntities(); this.lastServerTick = tick >>> 0;
+    for (let i = 0; i < records.length; i++) { const rec = records[i]; if (rec) this.upsertEntity(rec, true); }
     if (this.selectedTargetId !== 0 && !this.hasEntity(this.selectedTargetId)) this.selectedTargetId = 0;
   }
-
   applyDeltaSnapshot(tick: number, upserts: readonly EntityRecord[], removes: readonly number[]): void {
     if (this.freezeMode) return;
     this.lastServerTick = tick >>> 0;
-    for (let i = 0; i < upserts.length; i++) {
-      const rec = upserts[i];
-      if (rec) this.upsertEntity(rec, false);
-    }
-    for (let i = 0; i < removes.length; i++) {
-      const id = removes[i];
-      if (id !== undefined) this.removeEntity(id);
-    }
+    for (let i = 0; i < upserts.length; i++) { const rec = upserts[i]; if (rec) this.upsertEntity(rec, false); }
+    for (let i = 0; i < removes.length; i++) { const id = removes[i]; if (id !== undefined) this.removeEntity(id); }
     if (this.selectedTargetId !== 0 && !this.hasEntity(this.selectedTargetId)) this.selectedTargetId = 0;
   }
-
   upsertEntity(rec: Readonly<EntityRecord>, snapImmediate: boolean): void {
     const id = rec.entityId & 0xffff;
     let slotIdx = this.idToSlot[id] ?? -1;
     if (slotIdx < 0) {
-      slotIdx = this.findFreeSlot();
-      if (slotIdx < 0) return;
+      slotIdx = this.findFreeSlot(); if (slotIdx < 0) return;
       this.idToSlot[id] = slotIdx; this.activeCount += 1; snapImmediate = true;
     }
-    const ent = this.entities[slotIdx];
-    if (!ent) return;
+    const ent = this.entities[slotIdx]; if (!ent) return;
     ent.active = true; ent.entityId = id; ent.kind = rec.kind;
     ent.archetypeOrItemId = rec.archetypeOrItemId; ent.tx = rec.tx; ent.ty = rec.ty;
     if (snapImmediate) { ent.renderX = rec.tx; ent.renderY = rec.ty; }
@@ -281,13 +269,11 @@ export class WorldStateStore {
       if (rec.maxHpOrLockTicks > 0) this.selfMaxHp = rec.maxHpOrLockTicks;
     }
   }
-
   removeEntity(entityId: number): void {
     const id = entityId & 0xffff;
-    const slotIdx = this.idToSlot[id] ?? -1;
-    if (slotIdx < 0) return;
-    const ent = this.entities[slotIdx];
-    if (ent) { ent.active = false; ent.entityId = 0; }
+    if (id === this.selfId) return;
+    const slotIdx = this.idToSlot[id] ?? -1; if (slotIdx < 0) return;
+    const ent = this.entities[slotIdx]; if (ent) { ent.active = false; ent.entityId = 0; }
     this.idToSlot[id] = -1; this.activeCount = Math.max(0, this.activeCount - 1);
   }
 
@@ -376,8 +362,11 @@ export class WorldStateStore {
     }
     return -1;
   }
+  clearPendingInteract(): void { this.pendingInteractEntityId = 0; this.pendingInteractKind = 0; }
+  tickInterpolation(dtSec: number): void { this.stepInterpolation(dtSec); }
   stepInterpolation(dtSec: number): void {
-    const lerp = Math.min(1, dtSec * 14);
+    const clampedDt = Math.min(0.08, Math.max(0, dtSec));
+    const lerp = 1 - Math.exp(-clampedDt * 16);
     for (let i = 0; i < MAX_CLIENT_ENTITIES; i++) {
       const ent = this.entities[i];
       if (!ent || !ent.active) continue;

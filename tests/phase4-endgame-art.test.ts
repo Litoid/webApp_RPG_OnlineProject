@@ -264,7 +264,11 @@ describe('Phase 4 RO Art, Classes, Void Vault Endgame, Party & Polish Tests', ()
     parties.handleOp(PARTY_SUBOP.ACCEPT, s2, 0, players);
     assert.equal(parties.hasAuraBonus(s1, players), true);
 
-    // PvP Duel flow
+    // PvP Duel flow — works ANYWHERE, including inside Starhaven Base safe zone!
+    players.prog.mapId[s1] = MAP_ID.STARHAVEN_BASE;
+    players.prog.mapId[s2] = MAP_ID.STARHAVEN_BASE;
+    players.tx[s1] = 63; players.ty[s1] = 64;
+    players.tx[s2] = 65; players.ty[s2] = 64;
     const e1 = players.entityId[s1] ?? 0;
     const socialEvents: unknown[] = [];
     const mockSender = { sendSocialEvent: (_slot: number, pkt: unknown) => socialEvents.push(pkt) } as never;
@@ -282,7 +286,7 @@ describe('Phase 4 RO Art, Classes, Void Vault Endgame, Party & Polish Tests', ()
       }),
       true,
     );
-    assert.equal(players.hp[s2], 1, 'Non-lethal duel clamps loser HP to 1');
+    assert.equal(players.hp[s2], players.maxHp[s2], 'Duel victory restores loser to full HP without death penalty');
     assert.equal(duels.areDueling(s1, s2), false, 'Duel concludes after victory');
     assert.ok(e1 > 0);
   });

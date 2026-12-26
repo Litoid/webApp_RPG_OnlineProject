@@ -14,9 +14,9 @@ import { WasdController } from './input/WasdController.js';
 import { WorldStateStore } from './net/WorldStateStore.js';
 import { WsTransport } from './net/WsTransport.js';
 import {
-  buildAllItemIcons, buildArtProvider, computeWasdTargetTile, findKafraEntityId, fireSpellAt,
-  handleCanvasTap, handleCombatEventPacket, stepAutoAttack, triggerDirectionalDash, triggerSpellSlot,
-  type Phase3ActionContext,
+  buildAllItemIcons, buildArtProvider, computeWasdTargetTile, findStargateEntityId, fireSpellAt,
+  handleCanvasTap, handleCombatEventPacket, stepAutoAttack, stepPendingInteract, toggleMoveMode,
+  triggerDirectionalDash, triggerSpellSlot, type Phase3ActionContext,
 } from './Phase3Wiring.js';
 import { createPhase4Controller, type Phase4Controller } from './Phase4Wiring.js';
 import { AssetManifest } from './render/AssetManifest.js';
@@ -69,6 +69,7 @@ async function bootstrap(): Promise<void> {
 
   const syncZoneAudio = (): void => {
     phase4?.syncMapZoneAudio();
+    sound.setSceneTrack(store.currentMapId);
     sound.setZone(store.currentMapId === MAP_ID.STARHAVEN_BASE || isInSafeZone(store.selfTx, store.selfTy));
   };
 
@@ -105,7 +106,7 @@ async function bootstrap(): Promise<void> {
     if (store.playerDead) return;
     const slot = store.findBagSlotByItemId(itemId);
     if (slot < 0) {
-      hud?.showToast(itemId === ITEM_ID.RED_POTION ? 'No Red Potions!' : 'No Mana Cells!', 1400);
+      hud?.showToast(itemId === ITEM_ID.RED_POTION ? 'No Nano Medkits!' : 'No Mana Cells!', 1400);
       return;
     }
     transport?.sendUseItem(slot, 0);
@@ -154,18 +155,24 @@ async function bootstrap(): Promise<void> {
       transport?.sendUseItem(invSlot, action);
       const view = store.getBagItemAt(invSlot);
       if (view.itemId === ITEM_ID.RED_POTION || view.itemId === ITEM_ID.MANA_CELL) sound.playHeal();
-      else sound.playEquipClink();
+      else if (action === 1) sound.playUnequipSfx();
+      else sound.playEquipSfx();
+    },
+    onEquipFeedback: (kind, summary) => {
+      if (kind === 'unequip') sound.playUnequipSfx();
+      else sound.playEquipSfx();
+      hud?.showToast(summary, 2200);
     },
     onUsePotion: usePotionByItemId,
     onAllocStats: (dStr, dAgi, dVit, dInt, dDex, dLuk) => transport?.sendAllocStats(dStr, dAgi, dVit, dInt, dDex, dLuk),
     onSpellbookOp: (subOp, spellId, hotbarSlot) => transport?.sendSpellbookOp(subOp, spellId, hotbarSlot),
     onInteract: handleInteractEntity,
     onWarpSelect: (mapId) => {
-      transport?.sendInteract(findKafraEntityId(store), mapId);
+      transport?.sendInteract(findStargateEntityId(store), mapId);
       sound.playWarpDash();
     },
     onSetSavePoint: () => {
-      transport?.sendInteract(findKafraEntityId(store), 3);
+      transport?.sendInteract(findStargateEntityId(store), 3);
       sound.playNpcChime();
       hud?.showToast('Save point updated!');
     },
@@ -185,6 +192,12 @@ async function bootstrap(): Promise<void> {
     },
     onToggleBgm: () => phase4?.toggleBgm() ?? sound.toggleBgm(),
     onToggleFullscreen: () => phase4?.toggleFullscreen(),
+    onToggleMoveMode: () => toggleMoveMode(store, transport, hud),
+    onCameraRotate: (deltaRad) => scene.rotateCamera(deltaRad),
+    onCameraTilt: () => {
+      const next = scene.proj.getTiltRatio() > 0.72 ? -0.30 : 0.14;
+      scene.tiltCamera(next);
+    },
     onRequestRespawn: () => transport?.sendRespawn(),
   });
   hud.setArtProvider(buildArtProvider(assets));
@@ -211,6 +224,7 @@ async function bootstrap(): Promise<void> {
       });
     },
     onWarpDash: triggerDash,
+    onToggleMoveMode: () => toggleMoveMode(store, transport, hud),
     onSpellSlot: (slotIdx) => triggerSpellSlot(actionCtx, slotIdx, store.hotbarSpells[slotIdx] ?? 0, false),
     onUseHpPotion: () => usePotionByItemId(ITEM_ID.RED_POTION),
     onUseMpPotion: () => usePotionByItemId(ITEM_ID.MANA_CELL),
@@ -351,36 +365,34 @@ async function bootstrap(): Promise<void> {
 
   scene.setTapHandler((ev) => handleCanvasTap(actionCtx, ev));
   scene.setLongPressHandler((ev) => {
-    if (ev.entity && ev.entity.kind === ENTITY_KIND.PLAYER && ev.entity.entityId !== store.selfId) {
-      phase4?.openPlayerWheel(ev.sx, ev.sy, ev.entity.entityId);
-    }
+    if (ev.entity && ev.entity.kind === ENTITY_KIND.PLAYER && ev.entity.entityId !== store.selfId) phase4?.openPlayerWheel(ev.sx, ev.sy, ev.entity.entityId);
   });
   scene.start();
 
-  let lastHudMs = performance.now();
-  let lastMonitorMs = performance.now();
+  let lastHudMs = performance.now(), lastMonitorMs = performance.now();
   const uiLoop = (nowMs: number): void => {
-    ghostController?.tickFrame(nowMs);
-    scene.setDeathMode(store.playerDead, store.playerDead ? Math.max(0, nowMs - store.deathAtMs) : 0);
-    if (nowMs - lastHudMs >= 80) {
-      lastHudMs = nowMs;
-      stepAutoAttack(actionCtx, nowMs);
-      hud?.update();
-      phase4?.refreshFrame(nowMs);
-    }
-    if (nowMs - lastMonitorMs >= 250) {
-      lastMonitorMs = nowMs;
-      const fps = scene.getFpsStats();
-      hud?.updateMonitor(fps.fps, fps.frameMs, transport!.getNetTelemetry(ghostController?.getState() === SESSION_STATE.GHOST_IDLE));
-    }
     requestAnimationFrame(uiLoop);
+    try {
+      ghostController?.tickFrame(nowMs);
+      scene.setDeathMode(store.playerDead, store.playerDead ? Math.max(0, nowMs - store.deathAtMs) : 0);
+      if (nowMs - lastHudMs >= 80) {
+        lastHudMs = nowMs;
+        stepPendingInteract(actionCtx); stepAutoAttack(actionCtx, nowMs);
+        hud?.update(); phase4?.refreshFrame(nowMs);
+      }
+      if (nowMs - lastMonitorMs >= 250) {
+        lastMonitorMs = nowMs;
+        const fps = scene.getFpsStats();
+        hud?.updateMonitor(fps.fps, fps.frameMs, transport!.getNetTelemetry(ghostController?.getState() === SESSION_STATE.GHOST_IDLE));
+      }
+    } catch (err) { console.error('[uiLoop]', err); }
   };
   requestAnimationFrame(uiLoop);
 
   activeSession = await promptLogin(hudLayer);
+  store.charName = activeSession.displayName;
   hud.setPlayerName(activeSession.displayName);
   hud.appendLog(`Signed in as ${activeSession.displayName}`);
   transport.connect(false);
 }
-
 void bootstrap();

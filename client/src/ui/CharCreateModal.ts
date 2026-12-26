@@ -4,13 +4,24 @@ import {
   CHAR_GENDER,
   CLASS_SPECS,
   DIFFICULTY_MODE,
+  ENTITY_ANIM_STATE,
   HAIR_COLOR_SPECS,
   HAIR_STYLE_NAMES,
   OUTFIT_PALETTE_SPECS,
   getDifficultySpec,
 } from '@rpg/shared';
 import type { AssetManifest } from '../render/AssetManifest.js';
-import { PLAYER_POSE_LIST, drawPlayerWithPose } from '../render/SpritePoseRenderer.js';
+import { drawPlayerWithPose } from '../render/SpritePoseRenderer.js';
+
+const PREVIEW_POSES: readonly { readonly id: number; readonly label: string }[] = [
+  { id: ENTITY_ANIM_STATE.IDLE, label: 'Idle' },
+  { id: ENTITY_ANIM_STATE.WALK, label: 'Walk' },
+  { id: ENTITY_ANIM_STATE.WALK, label: 'Run' },
+  { id: ENTITY_ANIM_STATE.ATTACK, label: 'Attack' },
+  { id: ENTITY_ANIM_STATE.HIT, label: 'Hit' },
+  { id: ENTITY_ANIM_STATE.DASH, label: 'Dash' },
+  { id: ENTITY_ANIM_STATE.DEAD, label: 'Defeated' },
+] as const;
 
 export type CharModalMode = 'create' | 'stylist';
 
@@ -117,7 +128,7 @@ export class CharCreateModal {
   }
 
   private updatePoseLabel(): void {
-    const pose = PLAYER_POSE_LIST[this.poseIdx] ?? { id: 0, label: 'Idle' };
+    const pose = PREVIEW_POSES[this.poseIdx] ?? { id: 0, label: 'Idle' };
     if (this.poseBtn) this.poseBtn.textContent = `Pose: ${pose.label}`;
   }
 
@@ -133,7 +144,7 @@ export class CharCreateModal {
     ctx.fill();
     ctx.restore();
 
-    const pose = PLAYER_POSE_LIST[this.poseIdx] ?? { id: 0, label: 'Idle' };
+    const pose = PREVIEW_POSES[this.poseIdx] ?? { id: 0, label: 'Idle' };
     const frameIdx = Math.floor(nowMs / 160) % 4;
     const frame = this.assets.getPlayerAppearanceFrame(
       this.classId,
@@ -229,7 +240,7 @@ export class CharCreateModal {
     this.poseBtn.className = 'ro-btn';
     this.poseBtn.textContent = 'Pose: Idle';
     this.poseBtn.addEventListener('click', () => {
-      this.poseIdx = (this.poseIdx + 1) % PLAYER_POSE_LIST.length;
+      this.poseIdx = (this.poseIdx + 1) % PREVIEW_POSES.length;
       this.updatePoseLabel();
       this.drawPreview(typeof performance !== 'undefined' ? performance.now() : Date.now());
     });

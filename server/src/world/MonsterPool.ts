@@ -7,6 +7,7 @@ import {
   MAP_ID,
   MAX_MONSTERS,
   MONSTER_ARCHETYPE,
+  MONSTER_VARIANT,
   SESSION_STATE,
   TELEGRAPH_COLOR,
   TELEGRAPH_SHAPE,
@@ -28,7 +29,8 @@ const ATTACK_COOLDOWN_TICKS = 15;
 const ROAM_COOLDOWN_TICKS = 12;
 const RESPAWN_TICKS = 80;
 const BOSS_RESPAWN_TICKS = 300;
-const DEATH_ANIM_TICKS = 6;
+const DEATH_ANIM_TICKS = 8;
+const HIT_ANIM_TICKS = 3;
 const TELEGRAPH_WINDUP_TICKS = 10;
 
 export type MonsterAttackEventCallback = (
@@ -58,6 +60,7 @@ export class MonsterPool {
   readonly alive: Uint8Array;
   readonly entityId: Uint16Array;
   readonly archetype: Uint8Array;
+  readonly variant: Uint8Array;
   readonly mapId: Uint8Array;
   readonly tx: Uint8Array;
   readonly ty: Uint8Array;
@@ -71,6 +74,7 @@ export class MonsterPool {
   readonly aggroPlayerSlot: Int16Array;
   readonly nextActionTick: Uint32Array;
   readonly respawnTick: Uint32Array;
+  readonly hitAnimUntilTick: Uint32Array;
   readonly deathAnimUntilTick: Uint32Array;
   readonly teleShape: Uint8Array;
   readonly teleTx: Uint8Array;
@@ -86,6 +90,7 @@ export class MonsterPool {
     this.alive = new Uint8Array(capacity);
     this.entityId = new Uint16Array(capacity);
     this.archetype = new Uint8Array(capacity);
+    this.variant = new Uint8Array(capacity);
     this.mapId = new Uint8Array(capacity);
     this.tx = new Uint8Array(capacity);
     this.ty = new Uint8Array(capacity);
@@ -99,6 +104,7 @@ export class MonsterPool {
     this.aggroPlayerSlot = new Int16Array(capacity);
     this.nextActionTick = new Uint32Array(capacity);
     this.respawnTick = new Uint32Array(capacity);
+    this.hitAnimUntilTick = new Uint32Array(capacity);
     this.deathAnimUntilTick = new Uint32Array(capacity);
     this.teleShape = new Uint8Array(capacity);
     this.teleTx = new Uint8Array(capacity);
@@ -113,8 +119,8 @@ export class MonsterPool {
       this.aggroPlayerSlot[i] = -1;
       this.mapId[i] = MAP_ID.NEBULA_OUTPOST;
     }
-    seedMonsterZones(this.capacity, (idx, mId, kind, sx, sy, maxHp, dmg) => {
-      this.initMonster(idx, mId, kind, sx, sy, maxHp, dmg);
+    seedMonsterZones(this.capacity, (idx, mId, kind, sx, sy, maxHp, dmg, variant) => {
+      this.initMonster(idx, mId, kind, sx, sy, maxHp, dmg, variant);
     });
   }
 
@@ -127,11 +133,12 @@ export class MonsterPool {
     return this.rngState;
   }
 
-  private initMonster(idx: number, mapId: number, kind: number, sx: number, sy: number, maxHp: number, dmg: number): void {
+  private initMonster(idx: number, mapId: number, kind: number, sx: number, sy: number, maxHp: number, dmg: number, variant: number): void {
     this.active[idx] = 1;
     this.alive[idx] = 1;
     this.mapId[idx] = mapId;
     this.archetype[idx] = kind;
+    this.variant[idx] = variant;
     this.tx[idx] = sx;
     this.ty[idx] = sy;
     this.homeTx[idx] = sx;
@@ -144,6 +151,7 @@ export class MonsterPool {
     this.aggroPlayerSlot[idx] = -1;
     this.nextActionTick[idx] = (idx % 10) + 2;
     this.respawnTick[idx] = 0;
+    this.hitAnimUntilTick[idx] = 0;
     this.deathAnimUntilTick[idx] = 0;
     this.teleExecTick[idx] = 0;
   }
@@ -168,6 +176,13 @@ export class MonsterPool {
     }
   }
 
+  markHit(idx: number, currentTick: number): void {
+    if (idx >= 0 && idx < this.capacity && (this.alive[idx] ?? 0) === 1) {
+      this.animState[idx] = ENTITY_ANIM_STATE.HIT;
+      this.hitAnimUntilTick[idx] = (currentTick + HIT_ANIM_TICKS) >>> 0;
+    }
+  }
+
   killMonster(idx: number, currentTick: number): void {
     const arch = this.archetype[idx] ?? 0;
     const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE;
@@ -176,6 +191,7 @@ export class MonsterPool {
     this.animState[idx] = ENTITY_ANIM_STATE.DEAD;
     this.aggroPlayerSlot[idx] = -1;
     this.teleExecTick[idx] = 0;
+    this.hitAnimUntilTick[idx] = 0;
     this.deathAnimUntilTick[idx] = (currentTick + DEATH_ANIM_TICKS) >>> 0;
     this.respawnTick[idx] = (currentTick + (isBoss ? BOSS_RESPAWN_TICKS : RESPAWN_TICKS)) >>> 0;
   }
@@ -196,6 +212,7 @@ export class MonsterPool {
           this.hp[i] = this.maxHp[i] ?? 60;
           this.animState[i] = ENTITY_ANIM_STATE.IDLE;
           this.aggroPlayerSlot[i] = -1;
+          this.hitAnimUntilTick[i] = 0;
           this.deathAnimUntilTick[i] = 0;
           this.teleExecTick[i] = 0;
           this.nextActionTick[i] = (currentTick + 10) >>> 0;
@@ -203,11 +220,28 @@ export class MonsterPool {
         continue;
       }
 
+      const hitUntil = this.hitAnimUntilTick[i] ?? 0;
+      if (hitUntil > 0) {
+        if (!isTickReached(currentTick, hitUntil)) {
+          this.animState[i] = ENTITY_ANIM_STATE.HIT;
+          continue;
+        }
+        this.hitAnimUntilTick[i] = 0;
+        if ((this.animState[i] ?? 0) === ENTITY_ANIM_STATE.HIT) {
+          this.animState[i] = ENTITY_ANIM_STATE.IDLE;
+        }
+      }
+
+      const variant = this.variant[i] ?? MONSTER_VARIANT.NORMAL;
+      const moveCd = variant === MONSTER_VARIANT.SWIFT_MINI ? 4 : variant === MONSTER_VARIANT.ALPHA_GIANT ? 7 : 5;
+      const atkCd = variant === MONSTER_VARIANT.SWIFT_MINI ? 11 : variant === MONSTER_VARIANT.ALPHA_GIANT ? 20 : ATTACK_COOLDOWN_TICKS;
+      const roamCd = variant === MONSTER_VARIANT.SWIFT_MINI ? 9 : variant === MONSTER_VARIANT.ALPHA_GIANT ? 16 : ROAM_COOLDOWN_TICKS;
+
       const teleTick = this.teleExecTick[i] ?? 0;
       if (teleTick > 0 && isTickReached(currentTick, teleTick)) {
         this.teleExecTick[i] = 0;
         this.resolveTelegraph(i, currentTick, players, onAttackEvent);
-        this.nextActionTick[i] = (currentTick + ATTACK_COOLDOWN_TICKS) >>> 0;
+        this.nextActionTick[i] = (currentTick + atkCd) >>> 0;
         continue;
       }
       if (teleTick > 0 || !isTickReached(currentTick, this.nextActionTick[i] ?? 0)) continue;
@@ -263,10 +297,10 @@ export class MonsterPool {
         if (dist <= ATTACK_RANGE_TILES) {
           this.applyHitToPlayer(i, targetSlot, players, this.attackDamage[i] ?? 10, currentTick, onAttackEvent);
           this.animState[i] = ENTITY_ANIM_STATE.ATTACK;
-          this.nextActionTick[i] = (currentTick + ATTACK_COOLDOWN_TICKS) >>> 0;
+          this.nextActionTick[i] = (currentTick + atkCd) >>> 0;
         } else if (arch !== MONSTER_ARCHETYPE.HIVE_POD) {
           this.moveStep(i, px > mx ? 1 : px < mx ? -1 : 0, py > my ? 1 : py < my ? -1 : 0);
-          this.nextActionTick[i] = (currentTick + 5) >>> 0;
+          this.nextActionTick[i] = (currentTick + moveCd) >>> 0;
         }
         continue;
       }
@@ -279,7 +313,7 @@ export class MonsterPool {
           this.moveStep(i, (r % 3) - 1, ((r >>> 2) % 3) - 1);
         }
       }
-      this.nextActionTick[i] = (currentTick + ROAM_COOLDOWN_TICKS) >>> 0;
+      this.nextActionTick[i] = (currentTick + roamCd) >>> 0;
     }
   }
 
@@ -355,7 +389,9 @@ export class MonsterPool {
     out.archetypeOrItemId = this.archetype[idx] ?? MONSTER_ARCHETYPE.PORING;
     out.tx = this.tx[idx] ?? 0;
     out.ty = this.ty[idx] ?? 0;
-    out.facingAndFlags = (this.facing[idx] ?? 0) & ENTITY_FLAG_BITS.DIR_MASK;
+    out.facingAndFlags =
+      ((this.facing[idx] ?? 0) & ENTITY_FLAG_BITS.DIR_MASK) |
+      (((this.variant[idx] ?? 0) & 0x03) << ENTITY_FLAG_BITS.VARIANT_SHIFT);
     out.animState = this.animState[idx] ?? ENTITY_ANIM_STATE.IDLE;
     out.hpOrQty = this.hp[idx] ?? 0;
     out.maxHpOrLockTicks = this.maxHp[idx] ?? 60;

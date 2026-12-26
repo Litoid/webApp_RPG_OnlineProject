@@ -68,7 +68,7 @@ export function createGuestSession(preferredName?: string): AuthSession {
   const hex = randomHex(6);
   const uid = `guest_${hex}`;
   const cleanName = (preferredName ?? '').trim().slice(0, 18);
-  const displayName = cleanName.length > 0 ? cleanName : `Novice_${hex.slice(0, 4).toUpperCase()}`;
+  const displayName = cleanName.length > 0 ? cleanName : `Starfarer_${hex.slice(0, 4).toUpperCase()}`;
   const idToken = `guest:${hex}`;
   return {
     uid,
@@ -225,7 +225,7 @@ export function promptLogin(mountEl?: HTMLElement | null): Promise<AuthSession> 
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.maxLength = 18;
-    nameInput.placeholder = 'Novice';
+    nameInput.placeholder = 'Starfarer';
     nameInput.className = 'ro-input';
 
     const btnRow = document.createElement('div');

@@ -12,6 +12,7 @@ export interface WasdCallbacks {
   onToggleStats: () => void;
   onToggleSpellbook: () => void;
   onEscape: () => void;
+  onToggleMoveMode?: () => void;
 }
 
 // ===== WASD & ACTION KEY CONTROLLER =====
@@ -88,6 +89,8 @@ export class WasdController {
         this.callbacks.onToggleStats();
       } else if (code === 'KeyK') {
         this.callbacks.onToggleSpellbook();
+      } else if (code === 'KeyR') {
+        this.callbacks.onToggleMoveMode?.();
       } else if (code === 'Escape') {
         this.callbacks.onEscape();
       }
@@ -112,7 +115,7 @@ export class WasdController {
       if (Math.hypot(vec.dx, vec.dy) > 0.08) {
         this.callbacks.onMoveVector(vec.dx, vec.dy);
       }
-    }, 90);
+    }, 75);
   }
 
   detach(): void {

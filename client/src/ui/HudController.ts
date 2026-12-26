@@ -38,6 +38,10 @@ export interface HudCallbacks {
   onSetDifficulty?: (difficulty: number) => void;
   onToggleFullscreen?: () => void;
   onToggleBgm?: () => boolean | void;
+  onToggleMoveMode?: () => void;
+  onCameraTilt?: () => void;
+  onCameraRotate?: (deltaRad: number) => void;
+  onEquipFeedback?: (kind: 'equip' | 'unequip', summary: string) => void;
 }
 
 // ===== HUD CONTROLLER (SPARK COORDINATOR) =====
@@ -88,7 +92,19 @@ export class HudController {
         if (typeof res === 'boolean') this.setBgmMuted(res);
       },
     });
-    this.minimap = new HudMinimap(this.store);
+    this.minimap = new HudMinimap(this.store, {
+      onToggleMoveMode: () => {
+        if (this.callbacks.onToggleMoveMode) {
+          this.callbacks.onToggleMoveMode();
+        } else {
+          this.store.running = !this.store.running;
+          this.showToast(this.store.running ? 'Sprint Mode: RUN' : 'Walk Mode: WALK', 1400);
+        }
+      },
+      onToggleFullscreen: () => this.callbacks.onToggleFullscreen?.(),
+      onCameraTilt: () => this.callbacks.onCameraTilt?.(),
+      onCameraRotate: (deltaRad) => this.callbacks.onCameraRotate?.(deltaRad),
+    });
     this.hotbar = new HudHotbar(this.store, {
       onTriggerDash: () => this.callbacks.onTriggerDash?.(),
       onTriggerSpellSlot: (slot, spellId) => {
@@ -116,9 +132,14 @@ export class HudController {
     this.statsWin = new StatsWindow(this.store, (dStr, dAgi, dVit, dInt, dDex, dLuk) => {
       this.callbacks.onAllocStats?.(dStr, dAgi, dVit, dInt, dDex, dLuk);
     });
-    this.invWin = new InventoryWindow(this.store, (invSlot, action) => {
-      this.callbacks.onUseItem?.(invSlot, action);
-    });
+    this.invWin = new InventoryWindow(
+      this.store,
+      (invSlot, action) => { this.callbacks.onUseItem?.(invSlot, action); },
+      (kind, summary) => {
+        this.showToast(summary, 2400);
+        this.callbacks.onEquipFeedback?.(kind, summary);
+      },
+    );
     this.spellWin = new SpellbookWindow(this.store, (subOp, spellId, hotbarSlot) => {
       this.callbacks.onSpellbookOp?.(subOp, spellId, hotbarSlot);
     });

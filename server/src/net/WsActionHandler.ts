@@ -12,11 +12,13 @@ import {
   decodeC2SInteract,
   decodeC2SPartyOp,
   decodeC2SSetDifficulty,
+  decodeC2SSetMoveMode,
   decodeC2SSocialOp,
   decodeC2SSpellbookOp,
   decodeC2SUseItem,
   decodeC2SWarpDash,
   getVaultRoomForTile,
+  isMapWallBlocked,
   isTickReached,
 } from '@rpg/shared';
 import type { FirestoreWriteCoalescer } from '../persistence/FirestoreWriteCoalescer.js';
@@ -103,6 +105,14 @@ export class WsActionHandler {
         const room = getVaultRoomForTile(this.players.tx[slotIndex] ?? 64, this.players.ty[slotIndex] ?? 108);
         this.sender.broadcastDungeonState(this.dungeon.buildPacket(MAP_ID.VOID_VAULT, room));
         this.sender.sendCharacterProfile(slotIndex);
+      }
+      return true;
+    }
+    if (opcode === C2S_OP.SET_MOVE_MODE) {
+      const pkt = decodeC2SSetMoveMode(data);
+      if (pkt !== null) {
+        this.players.running[slotIndex] = pkt.running ? 1 : 0;
+        this.players.dirtyMask[slotIndex] = 1;
       }
       return true;
     }
@@ -236,7 +246,7 @@ export class WsActionHandler {
       const frac = Math.min(1, s / dist);
       const sx = clampTile(Math.round(cx + dx * frac));
       const sy = clampTile(Math.round(cy + dy * frac));
-      if (this.dungeon.isBlocked(mapId, sx, sy)) break;
+      if (isMapWallBlocked(mapId, sx, sy, this.dungeon.getUnlockedDoorMask()) || this.dungeon.isBlocked(mapId, sx, sy)) break;
       nx = sx;
       ny = sy;
     }
@@ -245,10 +255,7 @@ export class WsActionHandler {
       this.players.dirtyMask[slot] = 1;
       return;
     }
-    this.players.tx[slot] = nx;
-    this.players.ty[slot] = ny;
-    this.players.targetTx[slot] = nx;
-    this.players.targetTy[slot] = ny;
+    this.players.setPosition(slot, nx, ny);
     this.players.castCompleteTick[slot] = 0;
     this.players.animState[slot] = ENTITY_ANIM_STATE.DASH;
     this.players.animUntilTick[slot] = (currentTick + 4) >>> 0;

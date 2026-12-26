@@ -23,11 +23,12 @@ import {
 import type { ITokenVerifier } from '../auth/FirebaseTokenVerifier.js';
 import type { FirestoreWriteCoalescer, PersistedCharacterRecord } from '../persistence/FirestoreWriteCoalescer.js';
 import { CombatSystem, type CombatCallbacks } from '../world/CombatSystem.js';
-import type { DropPool } from '../world/DropPool.js';
+import { DROP_ENTITY_ID_BASE, type DropPool } from '../world/DropPool.js';
 import { DuelSocialManager } from '../world/DuelSocialManager.js';
 import { DungeonController } from '../world/DungeonController.js';
 import type { MonsterPool } from '../world/MonsterPool.js';
 import { PartyManager } from '../world/PartyManager.js';
+import { MAX_PICKUP_DISTANCE_TILES, isWithinInteractionRange } from '../world/PlayerMovementPhysics.js';
 import type { PlayerPool } from '../world/PlayerPool.js';
 import type { SpatialHashGrid } from '../world/SpatialHashGrid.js';
 import { WorldZoneManager } from '../world/WorldZoneManager.js';
@@ -108,7 +109,11 @@ export class WsGateway {
       },
       onProgressionChanged: (slotIndex) => this.sender.sendProgressionSync(slotIndex, this.getCurrentTick()),
       onDungeonChanged: () => this.sender.broadcastDungeonState(this.dungeon.buildPacket(MAP_ID.VOID_VAULT, 0)),
-      onDuelEnded: (winnerSlot, loserSlot) => this.duels.broadcastDuelVictory(winnerSlot, loserSlot, this.players, this.sender),
+      onDuelEnded: (winnerSlot, loserSlot) => {
+        this.duels.broadcastDuelVictory(winnerSlot, loserSlot, this.players, this.sender);
+        this.sender.sendVitalsSyncForSlot(winnerSlot);
+        this.sender.sendVitalsSyncForSlot(loserSlot);
+      },
     };
     this.combatHandler = new WsCombatHandler(
       opts.players,
@@ -217,12 +222,19 @@ export class WsGateway {
     if (opcode === C2S_OP.PICKUP_DROP) {
       const pkt = decodeC2SPickupDrop(data);
       if (pkt !== null) {
-        const result = this.drops.tryPickup(pkt.dropEntityId, this.players.entityId[slotIndex] ?? 0, tick);
-        if (result.ok) {
-          this.players.addInventoryItem(slotIndex, result.itemId, result.qty, result.rarity);
-          this.persistence.markDirty(slotIndex);
-          this.sender.sendInventorySync(slotIndex);
-          if (isRareItem(result.itemId)) void this.flushSlot(slotIndex);
+        const dropIdx = pkt.dropEntityId - DROP_ENTITY_ID_BASE;
+        const inBounds = dropIdx >= 0 && dropIdx < this.drops.capacity && (this.drops.active[dropIdx] ?? 0) === 1;
+        const sameMap = inBounds && (this.drops.mapId[dropIdx] ?? MAP_ID.NEBULA_OUTPOST) === (this.players.prog.mapId[slotIndex] ?? MAP_ID.NEBULA_OUTPOST);
+        const px = this.players.fx[slotIndex] ?? (this.players.tx[slotIndex] ?? 0);
+        const py = this.players.fy[slotIndex] ?? (this.players.ty[slotIndex] ?? 0);
+        if (sameMap && isWithinInteractionRange(px, py, this.drops.tx[dropIdx] ?? 0, this.drops.ty[dropIdx] ?? 0, MAX_PICKUP_DISTANCE_TILES)) {
+          const result = this.drops.tryPickup(pkt.dropEntityId, this.players.entityId[slotIndex] ?? 0, tick);
+          if (result.ok) {
+            this.players.addInventoryItem(slotIndex, result.itemId, result.qty, result.rarity);
+            this.persistence.markDirty(slotIndex);
+            this.sender.sendInventorySync(slotIndex);
+            if (isRareItem(result.itemId)) void this.flushSlot(slotIndex);
+          }
         }
       }
       return;
@@ -252,10 +264,8 @@ export class WsGateway {
     const loaded = await this.persistence.loadCharacter(identity.uid);
     const safeTx = clampTile(loaded.tx);
     const safeTy = clampTile(loaded.ty);
-    this.players.tx[slotIndex] = safeTx;
-    this.players.ty[slotIndex] = safeTy;
-    this.players.targetTx[slotIndex] = safeTx;
-    this.players.targetTy[slotIndex] = safeTy;
+    this.players.setPosition(slotIndex, safeTx, safeTy);
+    this.players.running[slotIndex] = 1;
     this.players.level[slotIndex] = loaded.level;
     this.players.exp[slotIndex] = loaded.exp;
     this.players.applyLoadedInventory(slotIndex, loaded.invSlots);

@@ -145,8 +145,8 @@ export function drawVaultDoorBarrier(
   ctx.restore();
 }
 
-// ===== TOWN FOUNTAIN =====
-export function drawPronteraFountain(
+// ===== STARHAVEN AETHER CORE =====
+export function drawStarhavenAetherCore(
   ctx: CanvasRenderingContext2D,
   proj: IsoProjection,
   pt: ScreenPoint,

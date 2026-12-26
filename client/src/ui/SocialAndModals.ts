@@ -19,10 +19,10 @@ const EMOTES = [
   { id: EMOTE_ID.SWEAT, symbol: '💧', label: 'Sweat' },
   { id: EMOTE_ID.EXCLAMATION, symbol: '!', label: 'Alert' },
   { id: EMOTE_ID.STAR, symbol: '★', label: 'Star' },
-  { id: EMOTE_ID.GG, symbol: 'GG', label: 'GG' },
+  { id: EMOTE_ID.GG, symbol: '✨', label: 'GG!' },
 ] as const;
 
-// ===== EMOTE WHEEL, KAFRA WARP, SETTINGS & TOAST =====
+// ===== EMOTE WHEEL, STARGATE WARP, SETTINGS & TOAST =====
 export class SocialAndModals {
   readonly emoteEl: HTMLDivElement;
   readonly warpEl: HTMLDivElement;
@@ -149,7 +149,7 @@ export class SocialAndModals {
     const win = document.createElement('div');
     win.id = 'ro-warp-modal';
     win.className = 'spark-win spark-win-settings ro-hidden';
-    const hdr = this.makeHdr('Kafra Warp Officer', () => win.classList.add('ro-hidden'));
+    const hdr = this.makeHdr('Gatekeeper Lyra — Star-Gate', () => win.classList.add('ro-hidden'));
     const body = document.createElement('div');
     body.className = 'spark-win-body spark-warp-list';
     for (let i = 0; i < MAP_TABLE.length; i++) {

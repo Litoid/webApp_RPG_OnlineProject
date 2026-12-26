@@ -79,6 +79,8 @@ export function createWorldRuntime(
       (slot) => gatewayRef?.sendVitalsSyncForSlot(slot),
       (slot) => monsters.clearAggroForPlayer(slot),
       (mapId, tx, ty) => dungeon.isBlocked(mapId, tx, ty),
+      monsters,
+      dungeon.getUnlockedDoorMask(),
     );
     gatewayRef?.stepPortals(tickNumber);
     gatewayRef?.stepActiveCasts(tickNumber);

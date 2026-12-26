@@ -14,8 +14,8 @@ import { CombatVfxLayer } from './CombatVfxLayer.js';
 import { IsoProjection, type ScreenPoint, type TileCoord } from './IsoProjection.js';
 import { getSelfWorldPos, getStoreMapId, type RenderStoreView } from './RenderStoreView.js';
 import {
-  drawPronteraFountain,
   drawSafeZonePillars,
+  drawStarhavenAetherCore,
   drawTerrainTileDetails,
 } from './SceneDiorama.js';
 import { bindSceneInputs } from './SceneInput.js';
@@ -27,6 +27,7 @@ import {
   isVaultWallTile,
 } from './TwilightMaps.js';
 import { WakeChannelingOverlay } from './WakeChannelingOverlay.js';
+import { drawMapWalls } from './WallRenderer.js';
 
 export interface SceneTapEvent {
   sx: number;
@@ -75,6 +76,7 @@ export class IsometricScene {
   private shakeIntensity = 0;
   private shakeEndMs = 0;
   private mapFadeStartMs = -1;
+  private loggedRenderErr = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -165,6 +167,14 @@ export class IsometricScene {
     this.proj.orbitYaw(deltaRad);
   }
 
+  tiltCamera(delta: number): void {
+    this.proj.adjustTilt(delta);
+  }
+
+  zoomCamera(delta: number): void {
+    this.proj.setZoom(this.proj.zoom + delta);
+  }
+
   triggerShake(intensity = 5, durationMs = 180): void {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
     this.shakeEndMs = Math.max(this.shakeEndMs, this.animTimeMs + durationMs);
@@ -219,17 +229,22 @@ export class IsometricScene {
       this.lastFrameMs = nowMs;
       this.smoothFrameMs = this.smoothFrameMs * 0.9 + rawDtMs * 0.1;
 
-      const timeScale = this.deathActive && this.deathElapsedMs < 1200 ? 0.25 : 1;
+      const inDeathSlowMo = this.deathActive && this.deathElapsedMs < 1200;
+      const timeScale = inDeathSlowMo ? 0.25 : 1;
       if (this.deathActive) this.deathElapsedMs += rawDtMs;
       const dtSec = (rawDtMs / 1000) * timeScale;
-      this.animTimeMs += rawDtMs * timeScale;
+      this.animTimeMs = inDeathSlowMo ? this.animTimeMs + rawDtMs * timeScale : nowMs;
 
       try {
         this.store.stepInterpolation(dtSec);
         const selfPos = getSelfWorldPos(this.store);
         this.proj.followTarget(selfPos.x, selfPos.y, dtSec);
         this.renderFrame(this.animTimeMs);
-      } catch {
+      } catch (err) {
+        if (!this.loggedRenderErr) {
+          this.loggedRenderErr = true;
+          console.error('[IsometricScene]', err);
+        }
         try {
           this.ctx.restore();
         } catch {
@@ -293,8 +308,9 @@ export class IsometricScene {
       drawSafeZonePillars(ctx, this.proj, this.pt, nowMs);
     }
     if (mapId === MAP_ID.STARHAVEN_BASE) {
-      drawPronteraFountain(ctx, this.proj, this.pt, nowMs);
+      drawStarhavenAetherCore(ctx, this.proj, this.pt, nowMs);
     }
+    drawMapWalls(ctx, this.proj, mapId, nowMs, this.pA, this.pB, this.pC, this.pD);
     drawTwilightMapProps(ctx, this.proj, mapId, this.pt, nowMs);
 
     this.wakeOverlay.render(ctx, this.proj, selfPos.x, selfPos.y, nowMs);
@@ -348,12 +364,8 @@ export class IsometricScene {
         drawTerrainTileDetails(ctx, (a.x + c.x) * 0.5, (a.y + c.y) * 0.5, tx, ty, isSafe, isCrossRoad, scale);
 
         if (mapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
-          ctx.fillStyle = '#2d3145';
+          ctx.fillStyle = '#262142';
           ctx.fillRect((a.x + c.x) * 0.5 - scale * 0.36, (a.y + c.y) * 0.5 - scale * 0.72, scale * 0.72, scale * 0.72);
-        } else if (isSafe && mapId !== MAP_ID.VOID_VAULT && (tx === SAFE_ZONE_MIN || tx === SAFE_ZONE_MAX || ty === SAFE_ZONE_MIN || ty === SAFE_ZONE_MAX)) {
-          ctx.strokeStyle = 'rgba(79, 230, 240, 0.36)';
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
         }
       }
     }

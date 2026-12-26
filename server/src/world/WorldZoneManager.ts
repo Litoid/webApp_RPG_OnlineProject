@@ -6,7 +6,6 @@ import {
   ITEM_RARITY,
   MAP_TABLE,
   NPC_KIND,
-  chebyshevDistance,
   getMapSpec,
   isTickReached,
   type EntityRecord,
@@ -15,13 +14,14 @@ import {
   type MapPortalSpec,
 } from '@rpg/shared';
 import type { DropPool } from './DropPool.js';
+import { MAX_INTERACT_DISTANCE_TILES, isWithinInteractionRange } from './PlayerMovementPhysics.js';
 import type { PlayerPool } from './PlayerPool.js';
 
 export const NPC_ENTITY_ID_BASE = 2000;
 export const PORTAL_ENTITY_ID_BASE = 2100;
 export const CHEST_ENTITY_ID_BASE = 2200;
 const CHEST_RESPAWN_TICKS = 600;
-const INTERACT_RANGE_TILES = 5;
+const INTERACT_RANGE_TILES = MAX_INTERACT_DISTANCE_TILES;
 
 export interface ZoneInteractCallbacks {
   onMapChange(slot: number, mapId: number, tx: number, ty: number): void;
@@ -189,15 +189,19 @@ export class WorldZoneManager {
     cb: ZoneInteractCallbacks,
   ): boolean {
     const mapId = players.prog.mapId[slot] ?? 0;
-    const px = players.tx[slot] ?? 0;
-    const py = players.ty[slot] ?? 0;
+    const tx = players.tx[slot] ?? 0;
+    const ty = players.ty[slot] ?? 0;
+    const rawFx = players.fx[slot] ?? tx;
+    const rawFy = players.fy[slot] ?? ty;
+    const px = Math.abs(rawFx - tx) <= 1.5 ? rawFx : tx;
+    const py = Math.abs(rawFy - ty) <= 1.5 ? rawFy : ty;
 
     if (targetEntityId >= CHEST_ENTITY_ID_BASE && targetEntityId < CHEST_ENTITY_ID_BASE + 100) {
       const chestId = targetEntityId - CHEST_ENTITY_ID_BASE;
       for (let i = 0; i < this.chests.length; i++) {
         const c = this.chests[i];
         if (c === undefined || c.id !== chestId || c.mapId !== mapId) continue;
-        if (chebyshevDistance(px, py, c.tx, c.ty) > INTERACT_RANGE_TILES) return false;
+        if (!isWithinInteractionRange(px, py, c.tx, c.ty, INTERACT_RANGE_TILES)) return false;
         const respawnAt = this.chestRespawnTick[i] ?? 0;
         if (respawnAt > 0 && !isTickReached(currentTick, respawnAt)) return false;
         this.chestRespawnTick[i] = (currentTick + CHEST_RESPAWN_TICKS) >>> 0;
@@ -227,7 +231,7 @@ export class WorldZoneManager {
       for (let i = 0; i < this.portals.length; i++) {
         const p = this.portals[i];
         if (p === undefined || p.id !== portalId || p.fromMap !== mapId) continue;
-        if (chebyshevDistance(px, py, p.tx, p.ty) > INTERACT_RANGE_TILES + 2) return false;
+        if (!isWithinInteractionRange(px, py, p.tx, p.ty, INTERACT_RANGE_TILES)) return false;
         this.teleportPlayer(players, slot, p.toMap, p.destTx, p.destTy, cb.onMapChange);
         cb.onProgressionChanged(slot);
         cb.markDirty(slot);
@@ -241,7 +245,7 @@ export class WorldZoneManager {
       for (let i = 0; i < this.npcs.length; i++) {
         const n = this.npcs[i];
         if (n === undefined || n.id !== npcId || n.mapId !== mapId) continue;
-        if (chebyshevDistance(px, py, n.tx, n.ty) > INTERACT_RANGE_TILES + 2) return false;
+        if (!isWithinInteractionRange(px, py, n.tx, n.ty, INTERACT_RANGE_TILES)) return false;
         if (n.npcKind === NPC_KIND.HEALER) {
           const curHp = players.hp[slot] ?? 0;
           const maxHp = players.maxHp[slot] ?? 200;
@@ -285,6 +289,8 @@ export class WorldZoneManager {
     players.prog.mapId[slot] = mapId;
     players.tx[slot] = tx;
     players.ty[slot] = ty;
+    players.fx[slot] = tx;
+    players.fy[slot] = ty;
     players.targetTx[slot] = tx;
     players.targetTy[slot] = ty;
     players.castCompleteTick[slot] = 0;

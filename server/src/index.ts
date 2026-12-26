@@ -23,4 +23,4 @@ process.on('SIGINT', () => {
 });
 
 const port = await runtime.start();
-console.log(`Prontera RPG server listening on :${port}`);
+console.log(`Starfields Online server listening on :${port}`);

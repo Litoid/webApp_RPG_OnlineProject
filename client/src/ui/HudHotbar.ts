@@ -249,7 +249,7 @@ export class HudHotbar {
       this.root.appendChild(btn);
     }
 
-    const hpBtn = this.makeCircle('btn-potion-hp', 'spark-hb-slot spark-hb-hp', 'Q: Health Tonic');
+    const hpBtn = this.makeCircle('btn-potion-hp', 'spark-hb-slot spark-hb-hp', 'Q: Nano Medkit');
     hpBtn.appendChild(createFallbackItemIcon(ITEM_ID.RED_POTION, 24));
     this.hpQtyEl = document.createElement('span');
     this.hpQtyEl.className = 'spark-hb-qty';

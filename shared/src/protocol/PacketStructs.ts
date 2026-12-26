@@ -260,6 +260,10 @@ export interface C2SSocialOpPacket {
   text: string;
 }
 
+export interface C2SSetMoveModePacket {
+  running: number;
+}
+
 export interface S2CCharacterProfilePacket {
   created: number;
   classId: number;
