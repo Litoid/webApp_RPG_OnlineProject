@@ -57,10 +57,12 @@ export function paintNoviceDirFrame(
   const attacking = animState === ENTITY_ANIM_STATE.ATTACK;
   const hit = animState === ENTITY_ANIM_STATE.HIT;
 
-  const bob = walking ? (f === 1 || f === 3 ? -1 : 0) : casting ? -1 : 0;
+  // Grounded walk stride: subtle stepping lift on alternating boots without vertical jumping
+  const bob = casting ? -1 : 0;
   const leanX = attacking ? -1 : hit ? 1 : 0;
-  const legL = walking ? (f === 1 ? -2 : f === 3 ? 2 : 0) : 0;
-  const legR = walking ? (f === 3 ? -2 : f === 1 ? 2 : 0) : 0;
+  const legL = walking ? (f === 1 ? -1 : 0) : 0;
+  const legR = walking ? (f === 3 ? -1 : 0) : 0;
+  const strideX = walking ? (f === 1 ? -1 : f === 3 ? 1 : 0) : 0;
 
   const outline = hit ? '#7a1f28' : '#121528';
   const hairDark = '#a6331b';
@@ -134,19 +136,19 @@ export function paintNoviceDirFrame(
     px(ctx, bx + bOff + Math.floor(bw / 2) - 1, by + 8, 3, 2, '#f0cb54');
   }
 
-  // Arms
+  // Arms with gentle counter-swing during walk
   const armY = casting ? by - 4 : by + 2;
-  px(ctx, bx - 2 + bOff, armY, 3, 6, outline);
-  px(ctx, bx - 1 + bOff, armY + 1, 1, 4, skin);
-  px(ctx, bx + bw - 1 + bOff, armY, 3, 6, outline);
-  px(ctx, bx + bw + bOff, armY + 1, 1, 4, skin);
+  px(ctx, bx - 2 + bOff, armY - strideX, 3, 6, outline);
+  px(ctx, bx - 1 + bOff, armY + 1 - strideX, 1, 4, skin);
+  px(ctx, bx + bw - 1 + bOff, armY + strideX, 3, 6, outline);
+  px(ctx, bx + bw + bOff, armY + 1 + strideX, 1, 4, skin);
 
-  // Boots
+  // Boots (planted on y=37 baseline)
   const legBaseY = 29;
-  px(ctx, 10 + leanX, legBaseY + legL, 5, 8, outline);
-  px(ctx, 11 + leanX, legBaseY + 2 + legL, 3, 5, boot);
-  px(ctx, 17 + leanX, legBaseY + legR, 5, 8, outline);
-  px(ctx, 18 + leanX, legBaseY + 2 + legR, 3, 5, boot);
+  px(ctx, 10 + leanX + strideX, legBaseY + legL, 5, 8, outline);
+  px(ctx, 11 + leanX + strideX, legBaseY + 2 + legL, 3, 5, boot);
+  px(ctx, 17 + leanX - strideX, legBaseY + legR, 5, 8, outline);
+  px(ctx, 18 + leanX - strideX, legBaseY + 2 + legR, 3, 5, boot);
 
   if (hit) {
     ctx.fillStyle = 'rgba(255, 110, 110, 0.28)';

@@ -34,6 +34,7 @@ export interface Phase3ActionContext {
   transport: () => WsTransport | null;
   hud: () => HudController | null;
   submitPlayerAction: (action: Readonly<QueuedPlayerAction>) => void;
+  recordActivity?: () => void;
   syncZoneAudio: () => void;
 }
 
@@ -92,16 +93,28 @@ export function findKafraEntityId(store: WorldStateStore): number {
   return KAFRA_FALLBACK_ENTITY_ID;
 }
 
-export function computeWasdTargetTile(store: WorldStateStore, dx: number, dy: number): { tx: number; ty: number } | null {
-  const tx = clampTile(Math.round(store.selfTx + dx * 2));
-  const ty = clampTile(Math.round(store.selfTy + dy * 2));
+export function computeWasdTargetTile(store: WorldStateStore, wx: number, wy: number): { tx: number; ty: number } | null {
+  const selfEnt = store.getEntityById(store.selfId);
+  const baseX = selfEnt ? selfEnt.renderX : store.selfTx;
+  const baseY = selfEnt ? selfEnt.renderY : store.selfTy;
+  const tx = clampTile(Math.round(baseX + wx * 3));
+  const ty = clampTile(Math.round(baseY + wy * 3));
   if (tx === store.selfTx && ty === store.selfTy) return null;
   if (store.currentMapId === MAP_ID.VOID_VAULT && isVaultWallTile(tx, ty)) {
-    const altX = clampTile(Math.round(store.selfTx + dx));
-    const altY = clampTile(Math.round(store.selfTy + dy));
-    if (altX === store.selfTx && altY === store.selfTy) return null;
-    if (isVaultWallTile(altX, altY)) return null;
-    return { tx: altX, ty: altY };
+    const altX = clampTile(Math.round(baseX + wx));
+    const altY = clampTile(Math.round(baseY + wy));
+    if ((altX !== store.selfTx || altY !== store.selfTy) && !isVaultWallTile(altX, altY)) {
+      return { tx: altX, ty: altY };
+    }
+    const slideX = clampTile(Math.round(baseX + wx * 2));
+    if (slideX !== store.selfTx && !isVaultWallTile(slideX, store.selfTy)) {
+      return { tx: slideX, ty: store.selfTy };
+    }
+    const slideY = clampTile(Math.round(baseY + wy * 2));
+    if (slideY !== store.selfTy && !isVaultWallTile(store.selfTx, slideY)) {
+      return { tx: store.selfTx, ty: slideY };
+    }
+    return null;
   }
   return { tx, ty };
 }
@@ -174,6 +187,7 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
   const transport = ctx.transport();
   const hud = ctx.hud();
   if (store.playerDead) return;
+  ctx.recordActivity?.();
 
   if (store.aimSpellId > 0) {
     const spellId = store.aimSpellId;

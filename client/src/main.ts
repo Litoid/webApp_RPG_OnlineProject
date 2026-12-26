@@ -90,11 +90,19 @@ async function bootstrap(): Promise<void> {
   let hasInventorySnapshot = false;
   let prevInventoryQty = 0;
 
+  const recordActivity = (): void => {
+    if (!ghostController) return;
+    ghostController.recordActivity();
+    hud?.setSessionState(ghostController.getState());
+  };
+
   const dispatchAction = (action: Readonly<QueuedPlayerAction>): void => {
     if (!transport || store.playerDead) return;
     if (action.kind === QUEUED_ACTION_KIND.MOVE) {
       transport.sendMove(action.tx, action.ty);
-      scene.vfx.spawnMoveRipple(action.tx, action.ty, performance.now());
+      if (store.localMoveWx === 0 && store.localMoveWy === 0) {
+        scene.vfx.spawnMoveRipple(action.tx, action.ty, performance.now());
+      }
       sound.playStep();
     } else if (action.kind === QUEUED_ACTION_KIND.SKILL) {
       transport.sendUseSkill(action.slotId, action.skillId, action.targetEntityId, action.tx, action.ty);
@@ -115,11 +123,13 @@ async function bootstrap(): Promise<void> {
     transport: () => transport,
     hud: () => hud,
     submitPlayerAction,
+    recordActivity,
     syncZoneAudio,
   };
 
   const usePotionByItemId = (itemId: number): void => {
     if (store.playerDead) return;
+    recordActivity();
     const slot = store.findBagSlotByItemId(itemId);
     if (slot < 0) {
       hud?.showToast(itemId === ITEM_ID.RED_POTION ? 'No Red Potions!' : 'No Mana Cells!', 1400);
@@ -131,6 +141,7 @@ async function bootstrap(): Promise<void> {
 
   const triggerDash = (): void => {
     if (store.playerDead) return;
+    recordActivity();
     const tx = store.aimTx >= 0 ? store.aimTx : store.selfTx + 3;
     const ty = store.aimTy >= 0 ? store.aimTy : store.selfTy;
     transport?.sendWarpDash(tx, ty);
@@ -149,15 +160,23 @@ async function bootstrap(): Promise<void> {
     onTriggerDash: triggerDash,
     onTriggerSpellSlot: (hotbarSlot, spellId) => triggerSpellSlot(actionCtx, hotbarSlot, spellId, true),
     onUseItem: (invSlot, action) => {
+      recordActivity();
       transport?.sendUseItem(invSlot, action);
       const view = store.getBagItemAt(invSlot);
       if (view.itemId === ITEM_ID.RED_POTION || view.itemId === ITEM_ID.MANA_CELL) sound.playHeal();
       else sound.playEquipClink();
     },
     onUsePotion: usePotionByItemId,
-    onAllocStats: (dStr, dAgi, dVit, dInt, dDex, dLuk) => transport?.sendAllocStats(dStr, dAgi, dVit, dInt, dDex, dLuk),
-    onSpellbookOp: (subOp, spellId, hotbarSlot) => transport?.sendSpellbookOp(subOp, spellId, hotbarSlot),
+    onAllocStats: (dStr, dAgi, dVit, dInt, dDex, dLuk) => {
+      recordActivity();
+      transport?.sendAllocStats(dStr, dAgi, dVit, dInt, dDex, dLuk);
+    },
+    onSpellbookOp: (subOp, spellId, hotbarSlot) => {
+      recordActivity();
+      transport?.sendSpellbookOp(subOp, spellId, hotbarSlot);
+    },
     onInteract: (entityId) => {
+      recordActivity();
       const ent = store.getEntityById(entityId);
       if (ent && ent.kind === ENTITY_KIND.NPC && ent.archetypeOrItemId === 2) {
         sound.playNpcChime();
@@ -171,15 +190,20 @@ async function bootstrap(): Promise<void> {
       }
     },
     onWarpSelect: (mapId) => {
+      recordActivity();
       transport?.sendInteract(findKafraEntityId(store), mapId);
       sound.playWarpDash();
     },
     onSetSavePoint: () => {
+      recordActivity();
       transport?.sendInteract(findKafraEntityId(store), 3);
       sound.playNpcChime();
       hud?.showToast('Save point updated!');
     },
-    onSendChatEmote: (emoteId, text) => transport?.sendChatEmote(emoteId, text),
+    onSendChatEmote: (emoteId, text) => {
+      recordActivity();
+      transport?.sendChatEmote(emoteId, text);
+    },
     onSetVolume: (vol) => sound.setVolume(vol),
     onTestGhostIdle: () => {
       if (ghostController?.triggerGhostIdleNow()) hud?.appendLog('Requesting Ghost-Idle park...');
@@ -189,7 +213,10 @@ async function bootstrap(): Promise<void> {
       hud?.setMuted(muted);
       return muted;
     },
-    onRequestRespawn: () => transport?.sendRespawn(),
+    onRequestRespawn: () => {
+      recordActivity();
+      transport?.sendRespawn();
+    },
   });
   hud.setArtProvider(buildArtProvider(assets));
   hud.setItemIcons(buildAllItemIcons(assets));
@@ -200,7 +227,10 @@ async function bootstrap(): Promise<void> {
   const wasd = new WasdController({
     onMoveVector: (dx, dy) => {
       if (store.playerDead) return;
-      const target = computeWasdTargetTile(store, dx, dy);
+      recordActivity();
+      const worldDir = scene.proj.screenDirToWorldDir(dx, dy);
+      if (worldDir.wx === 0 && worldDir.wy === 0) return;
+      const target = computeWasdTargetTile(store, worldDir.wx, worldDir.wy);
       if (!target) return;
       submitPlayerAction({
         kind: QUEUED_ACTION_KIND.MOVE, tx: target.tx, ty: target.ty, slotId: 0, skillId: 1, targetEntityId: 0,
@@ -211,6 +241,7 @@ async function bootstrap(): Promise<void> {
     onUseHpPotion: () => usePotionByItemId(ITEM_ID.RED_POTION),
     onUseMpPotion: () => usePotionByItemId(ITEM_ID.MANA_CELL),
     onInteract: () => {
+      recordActivity();
       const targetId = hud?.getNearbyInteractEntityId() ?? 0;
       if (targetId <= 0) return;
       const ent = store.getEntityById(targetId);
@@ -353,6 +384,16 @@ async function bootstrap(): Promise<void> {
   let lastHudMs = performance.now();
   let lastMonitorMs = performance.now();
   const uiLoop = (nowMs: number): void => {
+    const moveVec = wasd.getMoveVector();
+    const moveMag = Math.hypot(moveVec.dx, moveVec.dy);
+    if (!store.playerDead && moveMag > 0.12) {
+      const worldDir = scene.proj.screenDirToWorldDir(moveVec.dx, moveVec.dy);
+      const scale = Math.min(1, moveMag);
+      const dir8 = scene.proj.worldVecToDir8(worldDir.wx, worldDir.wy);
+      store.setLocalMoveInput(worldDir.wx * scale, worldDir.wy * scale, dir8);
+    } else {
+      store.setLocalMoveInput(0, 0, store.localFacingDir8);
+    }
     ghostController?.tickFrame(nowMs);
     scene.setDeathMode(store.playerDead, store.playerDead ? Math.max(0, nowMs - store.deathAtMs) : 0);
     if (nowMs - lastHudMs >= 80) {

@@ -19,16 +19,24 @@ import {
   isChestOpened,
   type RenderStoreView,
 } from './RenderStoreView.js';
-import { resolveEightDirSpriteIndex } from './SpriteDirections.js';
+import { resolveEightDirSpriteIndex, type BaseDir5 } from './SpriteDirections.js';
 
 interface DrawEntry { ent: ClientEntity; sx: number; sy: number; depth: number; }
 
-// ===== RARITY COLORS =====
+// ===== RARITY & SPRITE SAFETY HELPERS =====
 function getDropRarityColor(itemId: number): string {
   if (itemId === ITEM_ID.GOLDEN_PORING_CARD || itemId === ITEM_ID.STARWOOD_STAFF || itemId === ITEM_ID.NOVA_LOOP) return '#ffcc40';
   if (itemId === ITEM_ID.VOID_HELM || itemId === ITEM_ID.ASTRAL_COAT) return '#cc73ff';
   if (itemId >= ITEM_ID.NOVICE_KNIFE) return '#6699ff';
   return '#ebebf2';
+}
+
+function isDrawableSprite(sprite: HTMLCanvasElement | HTMLImageElement | undefined): sprite is HTMLCanvasElement | HTMLImageElement {
+  if (!sprite) return false;
+  if (sprite instanceof HTMLImageElement) {
+    return sprite.complete && sprite.naturalWidth > 0 && sprite.naturalHeight > 0;
+  }
+  return sprite.width > 0 && sprite.height > 0;
 }
 
 export class BillboardSprites {
@@ -72,38 +80,43 @@ export class BillboardSprites {
     ctx.imageSmoothingEnabled = false;
     for (let i = 0; i < count; i++) {
       const item = this.activeList[i];
-      if (item) this.drawEntity(ctx, item.ent, item.sx, item.sy, scale, store, selfPos, nowMs);
+      if (item) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        this.drawEntity(ctx, proj, item.ent, item.sx, item.sy, scale, store, selfPos, nowMs);
+        ctx.restore();
+      }
     }
     ctx.imageSmoothingEnabled = prevSmooth;
   }
 
-  private drawMirroredSprite(
+  // Foot-anchored sprite draw: keeps boots planted on ground shadow during breathing & stride
+  private drawAnchoredSprite(
     ctx: CanvasRenderingContext2D,
     sprite: HTMLCanvasElement | HTMLImageElement,
     cx: number,
-    drawY: number,
+    footY: number,
     w: number,
     h: number,
     mirrorX: boolean,
+    scaleX = 1,
+    scaleY = 1,
   ): void {
-    const rw = Math.round(w);
-    const rh = Math.round(h);
+    const rw = Math.max(1, Math.round(w));
+    const rh = Math.max(1, Math.round(h));
     const rx = Math.round(cx);
-    const ry = Math.round(drawY);
-    if (!mirrorX) {
-      ctx.drawImage(sprite, Math.round(rx - rw * 0.5), ry, rw, rh);
-      return;
-    }
+    const ry = Math.round(footY);
     ctx.save();
     ctx.translate(rx, ry);
-    ctx.scale(-1, 1);
-    ctx.drawImage(sprite, Math.round(-rw * 0.5), 0, rw, rh);
+    ctx.scale((mirrorX ? -1 : 1) * scaleX, scaleY);
+    ctx.drawImage(sprite, Math.round(-rw * 0.5), -rh, rw, rh);
     ctx.restore();
   }
 
   // ===== ENTITY DISPATCH =====
   private drawEntity(
     ctx: CanvasRenderingContext2D,
+    proj: IsoProjection,
     ent: ClientEntity,
     sx: number,
     sy: number,
@@ -114,8 +127,9 @@ export class BillboardSprites {
   ): void {
     const isSelf = ent.entityId === store.selfId;
     const isTarget = ent.entityId === store.selectedTargetId;
-    const dir8 = ent.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK;
-    const { baseDir5, mirrorX } = resolveEightDirSpriteIndex(dir8);
+    const worldDir8 = ent.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK;
+    const screenDir8 = proj.worldDirToScreenDir8(worldDir8);
+    const { baseDir5, mirrorX } = resolveEightDirSpriteIndex(screenDir8);
     const isDead =
       ent.animState === ENTITY_ANIM_STATE.DEAD ||
       (ent.hpOrQty <= 0 &&
@@ -173,30 +187,45 @@ export class BillboardSprites {
 
   private drawPlayer(
     ctx: CanvasRenderingContext2D, ent: ClientEntity, sx: number, sy: number, scale: number,
-    store: RenderStoreView, baseDir5: 0 | 1 | 2 | 3 | 4, mirrorX: boolean,
+    store: RenderStoreView, baseDir5: BaseDir5, mirrorX: boolean,
     isSelf: boolean, isDead: boolean, isFlashing: boolean, recoilX: number, nowMs: number,
   ): void {
     ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.25)' : 'rgba(8, 10, 20, 0.42)';
     ctx.beginPath(); ctx.ellipse(sx, sy + 2, scale * 0.33, scale * 0.16, 0, 0, Math.PI * 2); ctx.fill();
 
-    const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
+    const localWalking = isSelf && (store.localMoveWx !== 0 || store.localMoveWy !== 0);
+    const walking = !isDead && (ent.animState === ENTITY_ANIM_STATE.WALK || localWalking);
     const attacking = ent.animState === ENTITY_ANIM_STATE.ATTACK && !isDead;
-    const visualState = isDead ? ENTITY_ANIM_STATE.DEAD : isFlashing ? ENTITY_ANIM_STATE.HIT : ent.animState;
-    const frame = walking ? Math.floor(nowMs / 130) & 3 : 0;
-    const sprite = this.assets.getPlayerSprite(frame, baseDir5, visualState);
-    const breath = walking || isDead ? 0 : Math.sin(nowMs * 0.005 + ent.entityId) * 1.4;
+    const visualState = isDead
+      ? ENTITY_ANIM_STATE.DEAD
+      : isFlashing
+        ? ENTITY_ANIM_STATE.HIT
+        : walking
+          ? ENTITY_ANIM_STATE.WALK
+          : ent.animState;
+    const frame = walking ? Math.floor(nowMs / 115) & 3 : 0;
+    const candidate = this.assets.getPlayerSprite(frame, baseDir5, visualState);
+    const sprite = isDrawableSprite(candidate)
+      ? candidate
+      : this.assets.procedural.getPlayerFrame(baseDir5, visualState, frame);
+
+    // Foot-anchored subtle chest breathing (idle) vs grounded stride cadence (walk)
+    const breathWave = Math.sin(nowMs * 0.0028 + ent.entityId);
+    const scaleY = isDead ? 1 : walking ? 1 + Math.sin(nowMs * 0.022 + ent.entityId) * 0.015 : 1 + breathWave * 0.018;
+    const scaleX = isDead ? 1 : walking ? 1 : 1 - breathWave * 0.008;
     const lungeX = attacking ? (mirrorX ? 4 : -4) : 0;
     const w = scale * 1.02;
     const h = scale * 1.28;
-    const drawY = sy - h + 4 + breath;
+    const footY = sy + 4;
 
     if (isFlashing) ctx.globalAlpha = 0.85;
-    this.drawMirroredSprite(ctx, sprite, sx + recoilX + lungeX, drawY, w, h, mirrorX);
+    this.drawAnchoredSprite(ctx, sprite, sx + recoilX + lungeX, footY, w, h, mirrorX, scaleX, scaleY);
     ctx.globalAlpha = 1;
 
     if (!isDead && isSelf) {
+      const overlayY = sy - (scaleY - 1) * h * 0.5;
       drawEquippedGearOverlay(
-        ctx, sx + recoilX + lungeX, sy + breath, scale,
+        ctx, sx + recoilX + lungeX, overlayY, scale,
         getStoreEquipWeaponId(store), getStoreEquipHeadgearId(store), mirrorX, nowMs,
       );
     }
@@ -220,30 +249,38 @@ export class BillboardSprites {
       }
       if (bubble.emoteId && (!bubble.emoteUntilMs || bubble.emoteUntilMs > nowMs)) {
         const em = this.assets.getEmoteCanvas(bubble.emoteId);
-        ctx.drawImage(em, Math.round(sx - 13), Math.round(topY - 22), 26, 26);
+        if (isDrawableSprite(em)) ctx.drawImage(em, Math.round(sx - 13), Math.round(topY - 22), 26, 26);
       }
     }
   }
 
   private drawMonster(
     ctx: CanvasRenderingContext2D, ent: ClientEntity, sx: number, sy: number, scale: number,
-    baseDir5: 0 | 1 | 2 | 3 | 4, mirrorX: boolean, isDead: boolean, isFlashing: boolean,
+    baseDir5: BaseDir5, mirrorX: boolean, isDead: boolean, isFlashing: boolean,
     isTarget: boolean, recoilX: number, nowMs: number,
   ): void {
-    const isBoss = ent.archetypeOrItemId === MONSTER_ARCHETYPE.VOID_WEAVER;
+    const arch = ent.archetypeOrItemId;
+    const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER;
+    const isSlime = arch === MONSTER_ARCHETYPE.PORING || arch === MONSTER_ARCHETYPE.DROPS || arch === MONSTER_ARCHETYPE.POPORING;
     const sizeMul = isBoss ? 1.55 : 1.0;
     ctx.fillStyle = isDead ? 'rgba(8, 10, 20, 0.2)' : 'rgba(8, 10, 20, 0.42)';
     ctx.beginPath(); ctx.ellipse(sx, sy + 2, scale * 0.34 * sizeMul, scale * 0.16 * sizeMul, 0, 0, Math.PI * 2); ctx.fill();
 
-    const phase = nowMs * 0.007 + ent.entityId * 1.3;
+    const phase = nowMs * 0.0055 + ent.entityId * 1.3;
     const walking = ent.animState === ENTITY_ANIM_STATE.WALK && !isDead;
-    const bounce = isDead ? 0 : Math.abs(Math.sin(phase)) * scale * (isBoss ? 0.18 : walking ? 0.18 : 0.1);
-    const frame = Math.sin(phase) > 0.3 ? 1 : 0;
+    const hoverLift = isDead ? 0 : isBoss ? Math.sin(phase * 0.7) * scale * 0.06 : isSlime && walking ? Math.abs(Math.sin(phase)) * scale * 0.06 : 0;
+    const breathWave = Math.sin(nowMs * 0.0032 + ent.entityId);
+    const scaleY = isDead ? 1 : walking ? 1 + Math.sin(phase * 2) * 0.02 : 1 + breathWave * 0.022;
+    const scaleX = isDead ? 1 : 1 - (scaleY - 1) * 0.6;
+    const frame = walking ? (Math.sin(phase * 1.6) > 0 ? 1 : 0) : 0;
     const visualState = isDead ? ENTITY_ANIM_STATE.DEAD : isFlashing ? ENTITY_ANIM_STATE.HIT : ent.animState;
-    const sprite = this.assets.getMonsterSprite(ent.archetypeOrItemId, frame, baseDir5, visualState);
+    const candidate = this.assets.getMonsterSprite(arch, frame, baseDir5, visualState);
+    const sprite = isDrawableSprite(candidate)
+      ? candidate
+      : this.assets.procedural.getMonsterFrame(arch, baseDir5, visualState, frame);
     const w = scale * 0.92 * sizeMul;
     const h = scale * 0.88 * sizeMul;
-    this.drawMirroredSprite(ctx, sprite, sx + recoilX, sy - h + 5 - bounce, w, h, mirrorX);
+    this.drawAnchoredSprite(ctx, sprite, sx + recoilX, sy + 5 - hoverLift, w, h, mirrorX, scaleX, scaleY);
 
     if (!isDead && (ent.hpOrQty < ent.maxHpOrLockTicks || isTarget || isBoss)) {
       this.drawHpBar(ctx, sx, sy + 9, scale * (isBoss ? 1.4 : 0.84), ent.hpOrQty, ent.maxHpOrLockTicks, isBoss ? '#c048ff' : '#ff5e8c');
@@ -310,7 +347,9 @@ export class BillboardSprites {
     const bob = Math.sin(nowMs * 0.006 + ent.entityId) * 2.4;
     const sprite = this.assets.getDropSprite(ent.archetypeOrItemId);
     const size = scale * 0.56;
-    ctx.drawImage(sprite, Math.round(sx - size * 0.5), Math.round(sy - size + 3 + bob), Math.round(size), Math.round(size));
+    if (isDrawableSprite(sprite)) {
+      ctx.drawImage(sprite, Math.round(sx - size * 0.5), Math.round(sy - size + 3 + bob), Math.round(size), Math.round(size));
+    }
     const itemDef = getItemDef(ent.archetypeOrItemId);
     this.drawPillLabel(ctx, sx, sy - size - 6 + bob, itemDef ? itemDef.name : 'Loot', getDropRarityColor(ent.archetypeOrItemId), 'rgba(8, 12, 22, 0.82)');
   }
