@@ -32,6 +32,10 @@ export class HudHotbar {
   private mpCdEl!: HTMLDivElement;
   private hpQtyEl!: HTMLSpanElement;
   private mpQtyEl!: HTMLSpanElement;
+  private hpImgEl!: HTMLImageElement;
+  private mpImgEl!: HTMLImageElement;
+  private hpFallbackEl!: SVGSVGElement;
+  private mpFallbackEl!: SVGSVGElement;
   private interactBtn!: HTMLButtonElement;
   private spellBtns: HTMLButtonElement[] = [];
   private spellImgs: HTMLImageElement[] = [];
@@ -51,10 +55,32 @@ export class HudHotbar {
   setArtProvider(art: SparkArtProvider): void {
     this.art = art;
     this.lastSpellIds = [-1, -1, -1, -1];
+    this.syncPotionArt();
   }
 
   getNearbyInteractEntityId(): number {
     return this.nearbyInteractId;
+  }
+
+  private syncPotionArt(): void {
+    const hpUrl = this.art.getItemIconUrl?.(ITEM_ID.RED_POTION);
+    if (hpUrl) {
+      this.hpImgEl.src = hpUrl;
+      this.hpImgEl.classList.remove('ro-hidden');
+      this.hpFallbackEl.style.display = 'none';
+    } else {
+      this.hpImgEl.classList.add('ro-hidden');
+      this.hpFallbackEl.style.display = '';
+    }
+    const mpUrl = this.art.getItemIconUrl?.(ITEM_ID.MANA_CELL);
+    if (mpUrl) {
+      this.mpImgEl.src = mpUrl;
+      this.mpImgEl.classList.remove('ro-hidden');
+      this.mpFallbackEl.style.display = 'none';
+    } else {
+      this.mpImgEl.classList.add('ro-hidden');
+      this.mpFallbackEl.style.display = '';
+    }
   }
 
   update(nowMs: number): void {
@@ -164,23 +190,29 @@ export class HudHotbar {
 
     // Q HP Potion
     const hpBtn = this.makeCircle('btn-potion-hp', 'spark-hb-slot spark-hb-hp', 'Q: Health Tonic');
-    hpBtn.appendChild(createFallbackItemIcon(ITEM_ID.RED_POTION, 24));
+    this.hpImgEl = document.createElement('img');
+    this.hpImgEl.alt = 'Health Tonic';
+    this.hpImgEl.className = 'ro-hidden';
+    this.hpFallbackEl = createFallbackItemIcon(ITEM_ID.RED_POTION, 24);
     this.hpQtyEl = document.createElement('span');
     this.hpQtyEl.className = 'spark-hb-qty';
     this.hpQtyEl.textContent = '0';
     this.hpCdEl = this.makeCd();
-    hpBtn.append(this.hpQtyEl, this.hpCdEl, this.makeKey('Q'));
+    hpBtn.append(this.hpImgEl, this.hpFallbackEl, this.hpQtyEl, this.hpCdEl, this.makeKey('Q'));
     hpBtn.addEventListener('click', () => this.actions.onUsePotion(ITEM_ID.RED_POTION));
     this.root.appendChild(hpBtn);
 
     // E MP Potion
     const mpBtn = this.makeCircle('btn-potion-mp', 'spark-hb-slot spark-hb-mp', 'E: Mana Cell');
-    mpBtn.appendChild(createFallbackItemIcon(ITEM_ID.MANA_CELL, 24));
+    this.mpImgEl = document.createElement('img');
+    this.mpImgEl.alt = 'Mana Cell';
+    this.mpImgEl.className = 'ro-hidden';
+    this.mpFallbackEl = createFallbackItemIcon(ITEM_ID.MANA_CELL, 24);
     this.mpQtyEl = document.createElement('span');
     this.mpQtyEl.className = 'spark-hb-qty';
     this.mpQtyEl.textContent = '0';
     this.mpCdEl = this.makeCd();
-    mpBtn.append(this.mpQtyEl, this.mpCdEl, this.makeKey('E'));
+    mpBtn.append(this.mpImgEl, this.mpFallbackEl, this.mpQtyEl, this.mpCdEl, this.makeKey('E'));
     mpBtn.addEventListener('click', () => this.actions.onUsePotion(ITEM_ID.MANA_CELL));
     this.root.appendChild(mpBtn);
 

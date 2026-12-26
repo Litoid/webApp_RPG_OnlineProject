@@ -18,12 +18,6 @@ import {
 } from '@rpg/shared';
 import { SoundEngine } from './audio/SoundEngine.js';
 import { promptLogin, type AuthSession } from './auth/FirebaseClientAuth.js';
-import { GridPicker } from './input/GridPicker.js';
-import { SkillHotkeyBar } from './input/SkillHotkeyBar.js';
-import { VirtualJoystick } from './input/VirtualJoystick.js';
-import { WasdController } from './input/WasdController.js';
-import { WorldStateStore } from './net/WorldStateStore.js';
-import { WsTransport } from './net/WsTransport.js';
 import {
   buildAllItemIcons,
   buildArtProvider,
@@ -33,8 +27,14 @@ import {
   handleCombatEventPacket,
   tickAutoAttack,
   triggerSpellSlot,
-  type Phase3ActionContext,
-} from './Phase3Wiring.js';
+  type GameplayActionContext,
+} from './GameplayController.js';
+import { GridPicker } from './input/GridPicker.js';
+import { SkillHotkeyBar } from './input/SkillHotkeyBar.js';
+import { VirtualJoystick } from './input/VirtualJoystick.js';
+import { WasdController } from './input/WasdController.js';
+import { WorldStateStore } from './net/WorldStateStore.js';
+import { WsTransport } from './net/WsTransport.js';
 import { AssetManifest } from './render/AssetManifest.js';
 import { IsometricScene } from './render/IsometricScene.js';
 import { HudController } from './ui/HudController.js';
@@ -146,7 +146,7 @@ async function bootstrap(): Promise<void> {
     if (!consumed) dispatchAction(action);
   };
 
-  const actionCtx: Phase3ActionContext = {
+  const actionCtx: GameplayActionContext = {
     store, scene, sound,
     transport: () => transport,
     hud: () => hud,
@@ -433,6 +433,7 @@ async function bootstrap(): Promise<void> {
 
   let lastHudMs = performance.now();
   let lastMonitorMs = performance.now();
+  let lastDustMs = 0;
   const uiLoop = (nowMs: number): void => {
     const moveVec = wasd.getMoveVector();
     const moveMag = Math.hypot(moveVec.dx, moveVec.dy);
@@ -442,6 +443,17 @@ async function bootstrap(): Promise<void> {
       const scale = Math.min(1, moveMag) * sprintMult;
       const dir8 = scene.proj.worldVecToDir8(worldDir.wx, worldDir.wy);
       store.setLocalMoveInput(worldDir.wx * scale, worldDir.wy * scale, dir8);
+      if (joySprinting && nowMs - lastDustMs >= 180) {
+        lastDustMs = nowMs;
+        const selfEnt = store.getEntityById(store.selfId);
+        scene.vfx.spawnDustPuff(
+          selfEnt ? selfEnt.renderX : store.selfTx,
+          selfEnt ? selfEnt.renderY : store.selfTy,
+          -worldDir.wx,
+          -worldDir.wy,
+          nowMs,
+        );
+      }
     } else {
       store.setLocalMoveInput(0, 0, store.localFacingDir8);
     }

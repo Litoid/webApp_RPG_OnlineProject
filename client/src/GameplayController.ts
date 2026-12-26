@@ -1,4 +1,4 @@
-// made by alienGraphs | client/src/Phase3Wiring.ts
+// made by alienGraphs | client/src/GameplayController.ts
 import {
   COMBAT_EVENT_FLAG_BITS,
   ENTITY_KIND,
@@ -28,7 +28,18 @@ import type { HudController, SparkArtProvider } from './ui/HudController.js';
 export const KAFRA_FALLBACK_ENTITY_ID = 2002;
 const AUTO_ATTACK_CD_MS = 520;
 
-export interface Phase3ActionContext {
+const DIR8_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [1, 1],
+  [1, 0],
+  [1, -1],
+  [0, -1],
+  [-1, -1],
+  [-1, 0],
+  [-1, 1],
+];
+
+export interface GameplayActionContext {
   store: WorldStateStore;
   scene: IsometricScene;
   sound: SoundEngine;
@@ -61,25 +72,6 @@ export function buildAllItemIcons(assets: AssetManifest): Record<number, string>
     }
   }
   return icons;
-}
-
-export function findNearestMonster(store: WorldStateStore): { id: number; tx: number; ty: number; dist: number } {
-  let bestId = 0;
-  let bestDist = Infinity;
-  let tx = store.selfTx;
-  let ty = store.selfTy;
-  for (let i = 0; i < store.entities.length; i++) {
-    const ent = store.entities[i];
-    if (!ent || !ent.active || ent.kind !== ENTITY_KIND.MONSTER || ent.hpOrQty <= 0) continue;
-    const d = chebyshevDistance(store.selfTx, store.selfTy, ent.tx, ent.ty);
-    if (d < bestDist) {
-      bestDist = d;
-      bestId = ent.entityId;
-      tx = ent.tx;
-      ty = ent.ty;
-    }
-  }
-  return { id: bestId, tx, ty, dist: bestDist };
 }
 
 export function findKafraEntityId(store: WorldStateStore): number {
@@ -124,9 +116,9 @@ export function computeWasdTargetTile(
   return { tx, ty };
 }
 
-// ===== SPELL CASTING FLOW =====
+// ===== AIMED SPELL CASTING FLOW (NO SILENT AUTO-AIM) =====
 export function fireSpellAt(
-  ctx: Phase3ActionContext,
+  ctx: GameplayActionContext,
   hotbarSlot: number,
   spellId: number,
   targetEntityId: number,
@@ -145,10 +137,10 @@ export function fireSpellAt(
 }
 
 export function triggerSpellSlot(
-  ctx: Phase3ActionContext,
+  ctx: GameplayActionContext,
   hotbarSlot: number,
   spellId: number,
-  fromDirectTap: boolean,
+  _fromDirectTap: boolean,
 ): void {
   const { store } = ctx;
   if (store.playerDead || spellId <= 0) return;
@@ -162,32 +154,28 @@ export function triggerSpellSlot(
     return;
   }
 
-  const nearest = findNearestMonster(store);
+  // Pressing the same spell key/button again cancels aiming cleanly
   if (store.aimSpellId === spellId) {
-    const tx = store.aimTx >= 0 ? store.aimTx : nearest.tx;
-    const ty = store.aimTy >= 0 ? store.aimTy : nearest.ty;
     store.aimSpellId = 0;
-    fireSpellAt(ctx, hotbarSlot, spellId, nearest.id, tx, ty);
     return;
   }
 
-  if (fromDirectTap && nearest.id !== 0 && nearest.dist <= Math.max(spec.rangeTiles, 10)) {
-    store.selectedTargetId = nearest.id;
-    store.aimSpellId = 0;
-    fireSpellAt(ctx, hotbarSlot, spellId, nearest.id, nearest.tx, nearest.ty);
-    return;
-  }
-
+  // Enter aim mode: anchor to selected enemy if alive, otherwise 3 tiles ahead of facing direction
   store.aimSpellId = spellId;
-  if (store.aimTx < 0 && nearest.id !== 0) {
-    store.aimTx = nearest.tx;
-    store.aimTy = nearest.ty;
+  const sel = store.selectedTargetId > 0 ? store.getEntityById(store.selectedTargetId) : undefined;
+  if (sel && sel.active && sel.kind === ENTITY_KIND.MONSTER && sel.hpOrQty > 0) {
+    store.aimTx = sel.tx;
+    store.aimTy = sel.ty;
+  } else {
+    const dirIdx = store.localFacingDir8 >= 0 ? (store.localFacingDir8 & 7) : 0;
+    const [dx, dy] = DIR8_OFFSETS[dirIdx] ?? [0, 1];
+    store.aimTx = clampTile(store.selfTx + dx * 3);
+    store.aimTy = clampTile(store.selfTy + dy * 3);
   }
-  ctx.hud()?.showToast(`${spec.name}: tap target or press again`, 1400);
 }
 
 // ===== CONTINUOUS AUTO-ATTACK TICK =====
-export function tickAutoAttack(ctx: Phase3ActionContext, nowMs: number): void {
+export function tickAutoAttack(ctx: GameplayActionContext, nowMs: number): void {
   const { store, scene, sound } = ctx;
   if (store.playerDead || store.autoAttackTargetId === 0) return;
   if (Math.hypot(store.localMoveWx, store.localMoveWy) > 0.12) {
@@ -224,8 +212,8 @@ export function tickAutoAttack(ctx: Phase3ActionContext, nowMs: number): void {
   store.lastAttackAtMs = nowMs;
 }
 
-// ===== CANVAS TAP: 1-TAP SELECT, 2-TAP MOVE OR AUTO-ATTACK LOCK =====
-export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): void {
+// ===== CANVAS TAP: AIM CONFIRM OR 1-TAP SELECT / 2-TAP MOVE & AUTO-ATTACK =====
+export function handleCanvasTap(ctx: GameplayActionContext, ev: SceneTapEvent): void {
   const { store, scene, sound } = ctx;
   const transport = ctx.transport();
   const hud = ctx.hud();
@@ -234,13 +222,26 @@ export function handleCanvasTap(ctx: Phase3ActionContext, ev: SceneTapEvent): vo
 
   if (store.aimSpellId > 0) {
     const spellId = store.aimSpellId;
+    const spec = getSpellById(spellId);
+    const tx = ev.entity ? ev.entity.tx : ev.tile.tx;
+    const ty = ev.entity ? ev.entity.ty : ev.tile.ty;
+    const dist = chebyshevDistance(store.selfTx, store.selfTy, tx, ty);
+
+    // Out-of-range target: keep aim reticle pulsing red on tile & play blocked audio
+    if (spec && spec.rangeTiles > 0 && dist > spec.rangeTiles + 0.5) {
+      store.aimTx = tx;
+      store.aimTy = ty;
+      sound.playBlocked();
+      return;
+    }
+
     store.aimSpellId = 0;
     let slotIdx = 0;
     for (let i = 0; i < store.hotbarSpells.length; i++) {
       if (store.hotbarSpells[i] === spellId) { slotIdx = i; break; }
     }
     const targetId = ev.entity && ev.entity.kind === ENTITY_KIND.MONSTER ? ev.entity.entityId : 0;
-    fireSpellAt(ctx, slotIdx, spellId, targetId, ev.tile.tx, ev.tile.ty);
+    fireSpellAt(ctx, slotIdx, spellId, targetId, tx, ty);
     return;
   }
 
@@ -345,7 +346,7 @@ export function handleCombatEventPacket(
   if (isCrit && pkt.srcId === store.selfId) {
     hud?.showPortraitReaction('💥', 'crit', 1100);
   } else if (pkt.dstId === store.selfId && pkt.hpDelta < 0) {
-    scene.triggerShake(3.5, 120);
+    scene.triggerShake(isCrit ? 7.5 : 5, isCrit ? 220 : 160);
     hud?.showPortraitReaction('!', 'hurt', 850);
   }
 
