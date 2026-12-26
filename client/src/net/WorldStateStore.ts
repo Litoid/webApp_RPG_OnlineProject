@@ -1,16 +1,31 @@
 // made by alienGraphs | client/src/net/WorldStateStore.ts
 import {
   BASE_PLAYER_MAX_HP, BASE_PLAYER_MAX_SP, COMBAT_EVENT_FLAG_BITS, DEFAULT_HOTBAR_SPELLS,
-  ENTITY_FLAG_BITS, EQUIP_SLOT_COUNT, HOTBAR_SLOT_COUNT, MAP_SIZE, MAX_INVENTORY_SLOTS,
+  ENTITY_FLAG_BITS, ENTITY_KIND, EQUIP_SLOT_COUNT, HOTBAR_SLOT_COUNT, MAP_SIZE, MAX_INVENTORY_SLOTS,
   TICK_MS, TOWN_SPAWN_TX, TOWN_SPAWN_TY, expForNextLevel, unpackBagItemRarity,
   unpackInventoryItemId, unpackInventoryQty, type EntityRecord, type InventoryEntry,
   type PlayerBaseStats, type S2CChatEmotePacket, type S2CMapChangePacket,
   type S2CProgressionSyncPacket, type S2CTelegraphPacket, type S2CVitalsSyncPacket,
 } from '@rpg/shared';
+import { isBlockedMapTile } from '../render/TwilightMaps.js';
 
 export const MAX_CLIENT_ENTITIES = 600;
 const FREE_WALK_TILES_PER_SEC = 5.0;
 const ENTITY_GLIDE_TILES_PER_SEC = 5.2;
+const DASH_GLIDE_TILES_PER_SEC = 22.0;
+
+function deltaToDir8(dx: number, dy: number): number {
+  const sx = Math.sign(dx);
+  const sy = Math.sign(dy);
+  if (sx === 0 && sy > 0) return 0;
+  if (sx > 0 && sy > 0) return 1;
+  if (sx > 0 && sy === 0) return 2;
+  if (sx > 0 && sy < 0) return 3;
+  if (sx === 0 && sy < 0) return 4;
+  if (sx < 0 && sy < 0) return 5;
+  if (sx < 0 && sy === 0) return 6;
+  return 7;
+}
 
 export interface ClientEntity {
   active: boolean; entityId: number; kind: number; archetypeOrItemId: number;
@@ -75,6 +90,7 @@ export class WorldStateStore {
   lastLevelUpAtMs = 0;
   lastAttackAtMs = 0;
   lastCastAtMs = 0;
+  lastDashAtMs = 0;
   aimTx = -1;
   aimTy = -1;
   aimSpellId = 0;
@@ -251,6 +267,7 @@ export class WorldStateStore {
   upsertEntity(rec: Readonly<EntityRecord>, snapImmediate: boolean): void {
     const id = rec.entityId & 0xffff;
     let slotIdx = this.idToSlot[id] ?? -1;
+    const isNew = slotIdx < 0;
     if (slotIdx < 0) {
       slotIdx = this.findFreeSlot();
       if (slotIdx < 0) return;
@@ -260,6 +277,9 @@ export class WorldStateStore {
     }
     const ent = this.entities[slotIdx];
     if (!ent) return;
+    const prevTx = ent.tx;
+    const prevTy = ent.ty;
+    const prevFacing = ent.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK;
     ent.active = true;
     ent.entityId = id;
     ent.kind = rec.kind;
@@ -267,10 +287,19 @@ export class WorldStateStore {
     ent.tx = rec.tx;
     ent.ty = rec.ty;
     if (snapImmediate) { ent.renderX = rec.tx; ent.renderY = rec.ty; }
+
     const isMovingLocally = id === this.selfId && (this.localMoveWx !== 0 || this.localMoveWy !== 0) && this.localFacingDir8 >= 0;
-    ent.facingAndFlags = isMovingLocally
-      ? (rec.facingAndFlags & ~ENTITY_FLAG_BITS.DIR_MASK) | this.localFacingDir8
-      : rec.facingAndFlags;
+    if (isMovingLocally) {
+      ent.facingAndFlags = (rec.facingAndFlags & ~ENTITY_FLAG_BITS.DIR_MASK) | this.localFacingDir8;
+    } else if (!isNew && rec.kind === ENTITY_KIND.MONSTER && (rec.tx !== prevTx || rec.ty !== prevTy)) {
+      const moveDir = deltaToDir8(rec.tx - prevTx, rec.ty - prevTy);
+      ent.facingAndFlags = (rec.facingAndFlags & ~ENTITY_FLAG_BITS.DIR_MASK) | moveDir;
+    } else if (!isNew && rec.kind === ENTITY_KIND.MONSTER && (rec.facingAndFlags & ENTITY_FLAG_BITS.DIR_MASK) === 0 && prevFacing !== 0) {
+      ent.facingAndFlags = (rec.facingAndFlags & ~ENTITY_FLAG_BITS.DIR_MASK) | prevFacing;
+    } else {
+      ent.facingAndFlags = rec.facingAndFlags;
+    }
+
     ent.animState = rec.animState;
     ent.hpOrQty = rec.hpOrQty;
     ent.maxHpOrLockTicks = rec.maxHpOrLockTicks;
@@ -407,7 +436,9 @@ export class WorldStateStore {
   }
 
   stepInterpolation(dtSec: number): void {
-    const glideStep = ENTITY_GLIDE_TILES_PER_SEC * dtSec;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const isDashing = this.lastDashAtMs > 0 && nowMs - this.lastDashAtMs < 350;
+    const glideStep = (isDashing ? DASH_GLIDE_TILES_PER_SEC : ENTITY_GLIDE_TILES_PER_SEC) * dtSec;
     const freeStep = FREE_WALK_TILES_PER_SEC * dtSec;
     const hasLocalMove = !this.playerDead && !this.freezeMode && (this.localMoveWx !== 0 || this.localMoveWy !== 0);
 
@@ -416,8 +447,16 @@ export class WorldStateStore {
       if (!ent || !ent.active) continue;
 
       if (ent.entityId === this.selfId && hasLocalMove) {
-        ent.renderX = Math.max(0, Math.min(MAP_SIZE - 1, ent.renderX + this.localMoveWx * freeStep));
-        ent.renderY = Math.max(0, Math.min(MAP_SIZE - 1, ent.renderY + this.localMoveWy * freeStep));
+        const nextX = Math.max(0, Math.min(MAP_SIZE - 1, ent.renderX + this.localMoveWx * freeStep));
+        const nextY = Math.max(0, Math.min(MAP_SIZE - 1, ent.renderY + this.localMoveWy * freeStep));
+        if (!isBlockedMapTile(this.currentMapId, nextX, nextY)) {
+          ent.renderX = nextX;
+          ent.renderY = nextY;
+        } else if (!isBlockedMapTile(this.currentMapId, nextX, ent.renderY)) {
+          ent.renderX = nextX;
+        } else if (!isBlockedMapTile(this.currentMapId, ent.renderX, nextY)) {
+          ent.renderY = nextY;
+        }
         const dx = ent.tx - ent.renderX;
         const dy = ent.ty - ent.renderY;
         const dist = Math.hypot(dx, dy);
@@ -433,12 +472,13 @@ export class WorldStateStore {
       const dx = ent.tx - ent.renderX;
       const dy = ent.ty - ent.renderY;
       const dist = Math.hypot(dx, dy);
+      const step = ent.entityId === this.selfId ? glideStep : ENTITY_GLIDE_TILES_PER_SEC * dtSec;
       if (dist > 8) {
         ent.renderX = ent.tx; ent.renderY = ent.ty;
-      } else if (dist <= glideStep || dist < 1e-4) {
+      } else if (dist <= step || dist < 1e-4) {
         ent.renderX = ent.tx; ent.renderY = ent.ty;
       } else {
-        const inv = glideStep / dist;
+        const inv = step / dist;
         ent.renderX += dx * inv; ent.renderY += dy * inv;
       }
     }

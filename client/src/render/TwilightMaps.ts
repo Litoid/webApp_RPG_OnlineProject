@@ -41,6 +41,45 @@ const VAULT_PILLARS: readonly TileCoord[] = [
   { tx: 52, ty: 38 }, { tx: 76, ty: 38 }, { tx: 56, ty: 20 }, { tx: 72, ty: 20 },
 ];
 
+// ===== OBSTACLE & BUILDING COLLISION =====
+function hitsPropList(list: readonly TileCoord[], tx: number, ty: number, radius: number): boolean {
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i]!;
+    if (Math.abs(tx - p.tx) <= radius && Math.abs(ty - p.ty) <= radius) return true;
+  }
+  return false;
+}
+
+export function isVaultWallTile(tx: number, ty: number): boolean {
+  if (tx < 26 || tx > 102 || ty < 12 || ty > 118) return true;
+  const doorNS = tx >= 60 && tx <= 68;
+  const doorEW = ty >= 60 && ty <= 68;
+  if ((ty === 82 || ty === 48) && !doorNS) return true;
+  if ((tx === 44 || tx === 84) && ty >= 48 && ty <= 82 && !doorEW) return true;
+  return false;
+}
+
+export function isBlockedMapTile(mapId: number, tx: number, ty: number): boolean {
+  const rx = Math.round(tx);
+  const ry = Math.round(ty);
+  if (mapId === MAP_ID.VOID_VAULT) {
+    if (isVaultWallTile(rx, ry)) return true;
+    return hitsPropList(VAULT_PILLARS, rx, ry, 0);
+  }
+  if (mapId === MAP_ID.STARHAVEN_BASE) {
+    if (hitsPropList(TOWN_HUTS, rx, ry, 1)) return true;
+    if (hitsPropList(TOWN_TREES, rx, ry, 0)) return true;
+    return false;
+  }
+  // Nebula Outpost props
+  if (hitsPropList(OUTPOST_CRYSTALS, rx, ry, 0)) return true;
+  if (hitsPropList(OUTPOST_RUINS, rx, ry, 0)) return true;
+  if (hitsPropList(OUTPOST_FOREST, rx, ry, 0)) return true;
+  if (hitsPropList(OUTPOST_PIPES, rx, ry, 0)) return true;
+  if (hitsPropList(OUTPOST_MUSHROOMS, rx, ry, 0)) return true;
+  return false;
+}
+
 // ===== TILE COLORS BY MAP =====
 export function getTwilightTileColor(mapId: number, tx: number, ty: number): string {
   const alt = ((tx + ty) & 1) === 0;
@@ -62,15 +101,6 @@ export function getTwilightTileColor(mapId: number, tx: number, ty: number): str
   if (tx > 84 && ty > 78) return alt ? '#1f1830' : '#191326';
   if (tx > 86 && ty < 76) return alt ? '#1c2430' : '#171e28';
   return alt ? '#12262e' : '#0f2027';
-}
-
-export function isVaultWallTile(tx: number, ty: number): boolean {
-  if (tx < 26 || tx > 102 || ty < 12 || ty > 118) return true;
-  const doorNS = tx >= 60 && tx <= 68;
-  const doorEW = ty >= 60 && ty <= 68;
-  if ((ty === 82 || ty === 48) && !doorNS) return true;
-  if ((tx === 44 || tx === 84) && ty >= 48 && ty <= 82 && !doorEW) return true;
-  return false;
 }
 
 // ===== ATMOSPHERE: SKY, LANTERN & VIGNETTE =====

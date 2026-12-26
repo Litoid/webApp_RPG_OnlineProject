@@ -1,5 +1,5 @@
 // made by alienGraphs | client/src/input/GridPicker.ts
-import { ENTITY_KIND } from '@rpg/shared';
+import { ENTITY_KIND, MONSTER_ARCHETYPE } from '@rpg/shared';
 import type { ClientEntity, WorldStateStore } from '../net/WorldStateStore.js';
 import type { IsoProjection, ScreenPoint, TileCoord } from '../render/IsoProjection.js';
 
@@ -17,10 +17,11 @@ export class GridPicker {
     return this.proj.screenToClampedTile(sx, sy);
   }
 
+  /** Hit-test against each entity's full visual sprite bounding box (body + head, not just feet). */
   pickEntity(sx: number, sy: number): ClientEntity | null {
     const scale = this.proj.getTileScale();
     let best: ClientEntity | null = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
 
     for (let i = 0; i < this.store.entities.length; i++) {
       const ent = this.store.entities[i];
@@ -28,16 +29,31 @@ export class GridPicker {
         continue;
       }
       const p = this.proj.worldToScreen(ent.renderX, ent.renderY, 0, this.pt);
-      const hitRadius =
-        ent.kind === ENTITY_KIND.GROUND_DROP ? scale * 0.52 : scale * 0.62;
-      const centerY =
-        ent.kind === ENTITY_KIND.GROUND_DROP ? p.y - scale * 0.22 : p.y - scale * 0.4;
-      const dx = sx - p.x;
-      const dy = sy - centerY;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= hitRadius && dist < bestDist) {
+      const isBoss = ent.kind === ENTITY_KIND.MONSTER && ent.archetypeOrItemId === MONSTER_ARCHETYPE.VOID_WEAVER;
+      let halfW = scale * 0.72;
+      let topH = scale * 1.55;
+      let botPad = scale * 0.25;
+
+      if (isBoss) {
+        halfW = scale * 1.15;
+        topH = scale * 2.15;
+        botPad = scale * 0.35;
+      } else if (ent.kind === ENTITY_KIND.NPC || ent.kind === ENTITY_KIND.PORTAL) {
+        halfW = scale * 0.78;
+        topH = scale * 1.78;
+      } else if (ent.kind === ENTITY_KIND.CHEST || ent.kind === ENTITY_KIND.GROUND_DROP) {
+        halfW = scale * 0.58;
+        topH = scale * 0.85;
+      }
+
+      if (sx < p.x - halfW || sx > p.x + halfW || sy < p.y - topH || sy > p.y + botPad) {
+        continue;
+      }
+      const centerY = p.y - topH * 0.45;
+      const score = Math.hypot(sx - p.x, sy - centerY);
+      if (score < bestScore) {
         best = ent;
-        bestDist = dist;
+        bestScore = score;
       }
     }
     return best;

@@ -66,6 +66,25 @@ export class WsTransport {
   isOpen(): boolean { return this.wsActive !== null && this.wsActive.readyState === WS_OPEN; }
   getNetTelemetry(isGhostIdle: boolean): NetTelemetry { return this.telemetry.snapshot(this.isOpen(), isGhostIdle); }
 
+  /** Immediate reconnect helper when mobile browser tab returns from background. */
+  ensureConnected(): void {
+    if (this.manuallyClosed || this.isOpen()) return;
+    // Clear any stale half-open socket or throttled mobile reconnect timer
+    if (this.wsActive && this.wsActive.readyState !== WS_OPEN) {
+      const stale = this.wsActive;
+      this.wsActive = null;
+      stale.onopen = null;
+      stale.onmessage = null;
+      stale.onerror = null;
+      stale.onclose = null;
+      try { stale.close(1000, 'RESUME_RECONNECT'); } catch { /* ignore */ }
+    }
+    this.connectingLock = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    this.connect(false);
+  }
+
   // ===== CONNECTION & SILENT RENEWAL =====
   connect(isGhostWake = false): void {
     if (this.connectingLock || this.isOpen()) return;
@@ -115,7 +134,7 @@ export class WsTransport {
     nextSocket.onclose = () => { if (this.wsNext === nextSocket) this.abortRenewal(); };
   }
 
-  // ===== C2S SENDERS (PHASE 1-3) =====
+  // ===== C2S SENDERS =====
   sendMove(tx: number, ty: number): void {
     const seq = this.moveSeq; this.moveSeq = (this.moveSeq + 1) & 0xffff;
     this.sendFrame(encodeC2SMoveTarget(this.txScratch, tx, ty, seq));
@@ -169,7 +188,7 @@ export class WsTransport {
 
     const shouldReconnect =
       !this.manuallyClosed && !isTerminalCloseCode(code) &&
-      (code === WS_CLOSE_CODE.SERVER_DRAINING || this.hasAuthenticated);
+      (code === WS_CLOSE_CODE.SERVER_DRAINING || code === 1006 || this.hasAuthenticated);
     if (this.hasAuthenticated && code !== WS_CLOSE_CODE.SERVER_DRAINING && code !== 1006) {
       this.hasAuthenticated = false;
     }
