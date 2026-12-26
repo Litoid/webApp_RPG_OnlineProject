@@ -41,4 +41,5 @@ jobs:
           flags: --port=8080 --min-instances=0 --max-instances=1 --concurrency=1000 --timeout=3600 --cpu-throttling --session-affinity --allow-unauthenticated
 
       - name: Print live Cloud Run URL
-        run: echo "Live StarBeingsOnline URL: ${{ steps.deploy.outputs.url }}"
+        run: |
+          echo "Live StarBeingsOnline URL: ${{ steps.deploy.outputs.url }}"
