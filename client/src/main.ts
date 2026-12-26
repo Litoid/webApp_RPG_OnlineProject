@@ -33,6 +33,7 @@ import {
   triggerSpellSlot,
   type Phase3ActionContext,
 } from './Phase3Wiring.js';
+import { createPhase4Controller, type Phase4Controller } from './Phase4Wiring.js';
 import { AssetManifest } from './render/AssetManifest.js';
 import { IsometricScene } from './render/IsometricScene.js';
 import { HudController } from './ui/HudController.js';
@@ -73,22 +74,18 @@ async function bootstrap(): Promise<void> {
   scene.setAimMoveHandler((tx, ty) => { store.aimTx = tx; store.aimTy = ty; });
   scene.setCancelAimHandler(() => { store.aimSpellId = 0; });
 
-  let lastInSafeZone = store.currentMapId === MAP_ID.STARHAVEN_BASE || isInSafeZone(store.selfTx, store.selfTy);
-  sound.setZone(lastInSafeZone);
-  const syncZoneAudio = (): void => {
-    const inSafe = store.currentMapId === MAP_ID.STARHAVEN_BASE || isInSafeZone(store.selfTx, store.selfTy);
-    if (inSafe !== lastInSafeZone) {
-      lastInSafeZone = inSafe;
-      sound.setZone(inSafe);
-    }
-  };
-
   let activeSession: AuthSession | null = null;
   let transport: WsTransport | null = null;
   let ghostController: GhostIdleController | null = null;
   let hud: HudController | null = null;
+  let phase4: Phase4Controller | null = null;
   let hasInventorySnapshot = false;
   let prevInventoryQty = 0;
+
+  const syncZoneAudio = (): void => {
+    phase4?.syncMapZoneAudio();
+    sound.setZone(store.currentMapId === MAP_ID.STARHAVEN_BASE || isInSafeZone(store.selfTx, store.selfTy));
+  };
 
   const dispatchAction = (action: Readonly<QueuedPlayerAction>): void => {
     if (!transport || store.playerDead) return;
@@ -116,6 +113,7 @@ async function bootstrap(): Promise<void> {
     hud: () => hud,
     submitPlayerAction,
     syncZoneAudio,
+    onStylistInteract: () => phase4?.openStylist(),
   };
 
   const usePotionByItemId = (itemId: number): void => {
@@ -135,6 +133,21 @@ async function bootstrap(): Promise<void> {
     const ty = store.aimTy >= 0 ? store.aimTy : store.selfTy;
     transport?.sendWarpDash(tx, ty);
     sound.playWarpDash();
+  };
+
+  const handleInteractEntity = (entityId: number): void => {
+    if (phase4?.handleNpcInteract(entityId)) return;
+    const ent = store.getEntityById(entityId);
+    if (ent && ent.kind === ENTITY_KIND.NPC && ent.archetypeOrItemId === 2) {
+      sound.playNpcChime();
+      hud?.openWarpModal();
+    } else {
+      transport?.sendInteract(entityId, 0);
+      if (ent && ent.kind === ENTITY_KIND.NPC) {
+        sound.playNpcChime();
+        hud?.showToast('Medic Aria restored HP & MP!');
+      }
+    }
   };
 
   const hotkeys = new SkillHotkeyBar({
@@ -157,19 +170,7 @@ async function bootstrap(): Promise<void> {
     onUsePotion: usePotionByItemId,
     onAllocStats: (dStr, dAgi, dVit, dInt, dDex, dLuk) => transport?.sendAllocStats(dStr, dAgi, dVit, dInt, dDex, dLuk),
     onSpellbookOp: (subOp, spellId, hotbarSlot) => transport?.sendSpellbookOp(subOp, spellId, hotbarSlot),
-    onInteract: (entityId) => {
-      const ent = store.getEntityById(entityId);
-      if (ent && ent.kind === ENTITY_KIND.NPC && ent.archetypeOrItemId === 2) {
-        sound.playNpcChime();
-        hud?.openWarpModal();
-      } else {
-        transport?.sendInteract(entityId, 0);
-        if (ent && ent.kind === ENTITY_KIND.NPC) {
-          sound.playNpcChime();
-          hud?.showToast('Medic Aria restored HP & MP!');
-        }
-      }
-    },
+    onInteract: handleInteractEntity,
     onWarpSelect: (mapId) => {
       transport?.sendInteract(findKafraEntityId(store), mapId);
       sound.playWarpDash();
@@ -189,12 +190,21 @@ async function bootstrap(): Promise<void> {
       hud?.setMuted(muted);
       return muted;
     },
+    onToggleBgm: () => phase4?.toggleBgm() ?? sound.toggleBgm(),
     onRequestRespawn: () => transport?.sendRespawn(),
   });
   hud.setArtProvider(buildArtProvider(assets));
   hud.setItemIcons(buildAllItemIcons(assets));
   hud.setMuted(sound.isMuted());
+  hud.setBgmMuted(sound.isBgmMuted());
   hud.mount(hudLayer);
+
+  phase4 = createPhase4Controller({
+    hudLayer, store, assets, sound,
+    transport: () => transport,
+    hud: () => hud,
+  });
+  syncZoneAudio();
   document.getElementById('boot-fallback')?.remove();
 
   const wasd = new WasdController({
@@ -212,14 +222,7 @@ async function bootstrap(): Promise<void> {
     onUseMpPotion: () => usePotionByItemId(ITEM_ID.MANA_CELL),
     onInteract: () => {
       const targetId = hud?.getNearbyInteractEntityId() ?? 0;
-      if (targetId <= 0) return;
-      const ent = store.getEntityById(targetId);
-      if (ent && ent.kind === ENTITY_KIND.NPC && ent.archetypeOrItemId === 2) {
-        sound.playNpcChime();
-        hud?.openWarpModal();
-      } else {
-        transport?.sendInteract(targetId, 0);
-      }
+      if (targetId > 0) handleInteractEntity(targetId);
     },
     onToggleBag: () => hud?.toggleInventory(),
     onToggleStats: () => hud?.toggleStats(),
@@ -291,6 +294,9 @@ async function bootstrap(): Promise<void> {
           hud?.showToast(`Level Up! Reached Lv.${pkt.level}`, 3000);
         }
       },
+      onCharacterProfile: (pkt) => phase4?.onCharacterProfile(pkt),
+      onDungeonState: (pkt) => phase4?.onDungeonState(pkt),
+      onPartySync: (pkt) => phase4?.onPartySync(pkt),
       onMapChange: (pkt) => {
         store.applyMapChange(pkt);
         syncZoneAudio();
@@ -358,6 +364,7 @@ async function bootstrap(): Promise<void> {
     if (nowMs - lastHudMs >= 80) {
       lastHudMs = nowMs;
       hud?.update();
+      phase4?.refreshFrame(nowMs);
     }
     if (nowMs - lastMonitorMs >= 250) {
       lastMonitorMs = nowMs;

@@ -39,6 +39,7 @@ export const MONSTER_ARCHETYPE = {
   GUNNER: 5,
   HIVE_POD: 6,
   VOID_WEAVER: 7,
+  HELL_ELITE: 8,
 } as const;
 
 export type MonsterArchetype = (typeof MONSTER_ARCHETYPE)[keyof typeof MONSTER_ARCHETYPE];

@@ -1,5 +1,6 @@
 // made by alienGraphs | server/src/world/CombatSystem.ts
 import {
+  CHAR_CLASS,
   COMBAT_EVENT_FLAG_BITS,
   CRIT_CHANCE_PERCENT,
   CRIT_MULTIPLIER_DEN,
@@ -13,6 +14,7 @@ import {
   SKILL_TARGET_MODE,
   TELEGRAPH_COLOR,
   chebyshevDistance,
+  getClassSpec,
   getSkillBySlot,
   getSpellById,
   isRangedWeaponItem,
@@ -22,45 +24,20 @@ import {
   nextReadyTick,
 } from '@rpg/shared';
 import type { DropPool } from './DropPool.js';
+import type { DungeonController } from './DungeonController.js';
 import type { MonsterPool } from './MonsterPool.js';
+import type { PartyManager } from './PartyManager.js';
 import type { PlayerPool } from './PlayerPool.js';
 import { BASIC_ATTACK_COOLDOWN_TICKS } from './PlayerProgression.js';
 
 export interface CombatCallbacks {
-  emitSkillResult(
-    casterSlot: number,
-    status: number,
-    slotId: number,
-    skillId: number,
-    casterId: number,
-    targetId: number,
-    tx: number,
-    ty: number,
-    readyAtTick: number,
-  ): void;
-  emitCombatEvent(
-    srcId: number,
-    dstId: number,
-    skillId: number,
-    hpDelta: number,
-    newHp: number,
-    flags: number,
-  ): void;
+  emitSkillResult(casterSlot: number, status: number, slotId: number, skillId: number, casterId: number, targetId: number, tx: number, ty: number, readyAtTick: number): void;
+  emitCombatEvent(srcId: number, dstId: number, skillId: number, hpDelta: number, newHp: number, flags: number): void;
   onRareDropSpawned(itemId: number, tx: number, ty: number): void;
   markPlayerDirty(slotIndex: number): void;
-  onTelegraph?(
-    mapId: number,
-    shape: number,
-    color: number,
-    srcTx: number,
-    srcTy: number,
-    dstTx: number,
-    dstTy: number,
-    radius: number,
-    durationTicks: number,
-    casterId: number,
-  ): void;
+  onTelegraph?(mapId: number, shape: number, color: number, srcTx: number, srcTy: number, dstTx: number, dstTy: number, radius: number, durationTicks: number, casterId: number): void;
   onProgressionChanged?(slotIndex: number): void;
+  onDungeonChanged?(): void;
 }
 
 export interface SkillValidationResult {
@@ -73,28 +50,28 @@ export interface SkillValidationResult {
 }
 
 const GEAR_DROPS: readonly number[] = [
-  ITEM_ID.NOVICE_KNIFE,
-  ITEM_ID.APPRENTICE_STAFF,
-  ITEM_ID.STARWOOD_STAFF,
-  ITEM_ID.HUNTER_BOW,
-  ITEM_ID.COTTON_SHIRT,
-  ITEM_ID.ASTRAL_COAT,
-  ITEM_ID.RUNE_CIRCLET,
-  ITEM_ID.COMET_HAT,
-  ITEM_ID.STAR_RING,
+  ITEM_ID.NOVICE_KNIFE, ITEM_ID.APPRENTICE_STAFF, ITEM_ID.STARWOOD_STAFF,
+  ITEM_ID.HUNTER_BOW, ITEM_ID.COTTON_SHIRT, ITEM_ID.ASTRAL_COAT,
+  ITEM_ID.RUNE_CIRCLET, ITEM_ID.COMET_HAT, ITEM_ID.STAR_RING,
 ];
 
 export class CombatSystem {
   private readonly players: PlayerPool;
   private readonly monsters: MonsterPool;
   private readonly drops: DropPool;
+  private readonly dungeon: DungeonController | undefined;
+  private readonly parties: PartyManager | undefined;
+  private readonly shareBuf: number[];
   private dropRng: number;
   private critRng: number;
 
-  constructor(players: PlayerPool, monsters: MonsterPool, drops: DropPool) {
+  constructor(players: PlayerPool, monsters: MonsterPool, drops: DropPool, dungeon?: DungeonController, parties?: PartyManager) {
     this.players = players;
     this.monsters = monsters;
     this.drops = drops;
+    this.dungeon = dungeon;
+    this.parties = parties;
+    this.shareBuf = [];
     this.dropRng = 0x243f6a88;
     this.critRng = 0x9e3779b9;
   }
@@ -231,7 +208,9 @@ export class CombatSystem {
     if (isSafeTileOnMap(mapId, mx, my)) return false;
 
     const weaponId = this.players.prog.getEquippedWeapon(casterSlot);
-    const maxRange = isRangedWeaponItem(weaponId) ? 8 : 2;
+    const cls = this.players.prog.charClass[casterSlot] ?? CHAR_CLASS.UNCREATED;
+    const rangeBonus = cls === CHAR_CLASS.UNCREATED ? 0 : getClassSpec(cls).bonusRangeTiles;
+    const maxRange = (isRangedWeaponItem(weaponId) ? 8 : 2) + rangeBonus;
     if (chebyshevDistance(cx, cy, mx, my) > maxRange) return false;
 
     this.players.prog.basicAttackReadyTick[casterSlot] = nextReadyTick(currentTick, BASIC_ATTACK_COOLDOWN_TICKS);
@@ -336,7 +315,14 @@ export class CombatSystem {
     cb: CombatCallbacks,
   ): void {
     const isCrit = this.rollCrit(critPct);
-    const damage = isCrit ? Math.floor((baseDamage * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : baseDamage;
+    let damage = isCrit ? Math.floor((baseDamage * CRIT_MULTIPLIER_NUM) / CRIT_MULTIPLIER_DEN) : baseDamage;
+    const cls = this.players.prog.charClass[casterSlot] ?? CHAR_CLASS.UNCREATED;
+    if (cls === CHAR_CLASS.MAGI_FIGHTER && (skillId === 0 || skillId === 13)) {
+      damage = Math.floor((damage * 115) / 100);
+    }
+    if (this.parties !== undefined && this.parties.hasAuraBonus(casterSlot, this.players)) {
+      damage = Math.floor((damage * 110) / 100);
+    }
     const prevHp = this.monsters.hp[mIdx] ?? 0;
     const nextHp = prevHp > damage ? prevHp - damage : 0;
     const monsterEntityId = this.monsters.entityId[mIdx] ?? 0;
@@ -351,26 +337,39 @@ export class CombatSystem {
     if (isCrit) flags |= COMBAT_EVENT_FLAG_BITS.CRITICAL_HIT;
     if (nextHp === 0) {
       this.monsters.killMonster(mIdx, currentTick);
-      const expGain = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 220 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 48 : 22;
-      const leveledUp = this.players.prog.grantExp(casterSlot, expGain);
-      if (leveledUp) flags |= COMBAT_EVENT_FLAG_BITS.LEVEL_UP;
-      this.players.prog.gold[casterSlot] = (this.players.prog.gold[casterSlot] ?? 0) + (arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 180 : 12);
-      if (arch === MONSTER_ARCHETYPE.VOID_WEAVER) {
-        this.players.prog.incrementQuestProgress(casterSlot, 'void_weaver');
-      } else if (arch === MONSTER_ARCHETYPE.HIVE_POD) {
-        this.players.prog.incrementQuestProgress(casterSlot, 'hive_pod');
+      const isBoss = arch === MONSTER_ARCHETYPE.VOID_WEAVER || arch === MONSTER_ARCHETYPE.HELL_ELITE;
+      const baseExp = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 220 : arch === MONSTER_ARCHETYPE.HELL_ELITE ? 140 : arch === MONSTER_ARCHETYPE.HIVE_POD ? 48 : 22;
+      const expScale = this.dungeon !== undefined ? this.dungeon.getExpScale(mMap) : { num: 10, den: 10 };
+      const scaledExp = Math.round((baseExp * expScale.num) / expScale.den);
+      const hasShare = this.parties !== undefined && this.parties.isInParty(casterSlot);
+      if (hasShare && this.parties !== undefined) {
+        this.parties.collectExpShareSlots(casterSlot, this.players, this.shareBuf);
       } else {
-        this.players.prog.incrementQuestProgress(casterSlot, 'alien');
+        this.shareBuf.length = 0;
       }
+      const partyExp = this.shareBuf.length > 0 ? Math.round((scaledExp * 12) / 10) : scaledExp;
+      if (this.players.prog.grantExp(casterSlot, partyExp)) flags |= COMBAT_EVENT_FLAG_BITS.LEVEL_UP;
+      for (let i = 0; i < this.shareBuf.length; i++) {
+        const allySlot = this.shareBuf[i]!;
+        this.players.prog.grantExp(allySlot, partyExp);
+        cb.markPlayerDirty(allySlot);
+        if (cb.onProgressionChanged !== undefined) cb.onProgressionChanged(allySlot);
+      }
+      this.players.prog.gold[casterSlot] = (this.players.prog.gold[casterSlot] ?? 0) + (isBoss ? 180 : 12);
+      this.players.prog.incrementQuestProgress(casterSlot, arch === MONSTER_ARCHETYPE.VOID_WEAVER ? 'void_weaver' : arch === MONSTER_ARCHETYPE.HIVE_POD ? 'hive_pod' : 'alien');
       if (cb.onProgressionChanged !== undefined) cb.onProgressionChanged(casterSlot);
+      if (this.dungeon !== undefined && this.dungeon.onMonsterKilled(mIdx, this.monsters) && cb.onDungeonChanged !== undefined) {
+        cb.onDungeonChanged();
+      }
+      const rareBonus = this.dungeon !== undefined ? this.dungeon.getRareBonusPct(mMap) : 0;
       const roll = this.nextRand() % 100;
       let itemId: number = ITEM_ID.JELLOPY;
       let rarity: number = ITEM_RARITY.WHITE;
-      if (arch === MONSTER_ARCHETYPE.VOID_WEAVER || roll < 18) {
+      if (isBoss || roll < 18 + rareBonus) {
         itemId = GEAR_DROPS[this.nextRand() % GEAR_DROPS.length] ?? ITEM_ID.NOVICE_KNIFE;
-        rarity = arch === MONSTER_ARCHETYPE.VOID_WEAVER ? ITEM_RARITY.PURPLE : roll < 4 ? ITEM_RARITY.GOLD : ITEM_RARITY.BLUE;
-      } else if (roll < 38) {
-        itemId = roll < 28 ? ITEM_ID.RED_POTION : ITEM_ID.MANA_CELL;
+        rarity = isBoss ? ITEM_RARITY.PURPLE : roll < 4 + Math.floor(rareBonus / 3) ? ITEM_RARITY.GOLD : ITEM_RARITY.BLUE;
+      } else if (roll < 38 + rareBonus) {
+        itemId = roll < 28 + Math.floor(rareBonus / 2) ? ITEM_ID.RED_POTION : ITEM_ID.MANA_CELL;
       }
       this.drops.spawnDrop(itemId, 1, mx, my, casterEntityId, currentTick, mMap, rarity);
       if (isRareItem(itemId)) cb.onRareDropSpawned(itemId, mx, my);

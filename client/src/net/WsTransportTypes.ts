@@ -1,13 +1,16 @@
 // made by alienGraphs | client/src/net/WsTransportTypes.ts
 import {
   WS_CLOSE_CODE,
+  type S2CCharacterProfilePacket,
   type S2CChatEmotePacket,
   type S2CChestOpenPacket,
   type S2CCombatEventPacket,
+  type S2CDungeonStatePacket,
   type S2CGhostParkAckPacket,
   type S2CGhostParkDeferredPacket,
   type S2CInventorySyncPacket,
   type S2CMapChangePacket,
+  type S2CPartySyncPacket,
   type S2CPongPacket,
   type S2CProgressionSyncPacket,
   type S2CRenewAckPacket,
@@ -63,6 +66,9 @@ export interface WsTransportHandlers {
   onChestOpen?: (pkt: S2CChestOpenPacket) => void;
   onGhostParkDeferred?: (pkt: S2CGhostParkDeferredPacket) => void;
   onGhostParkAck?: (pkt: S2CGhostParkAckPacket) => void;
+  onCharacterProfile?: (pkt: S2CCharacterProfilePacket) => void;
+  onDungeonState?: (pkt: S2CDungeonStatePacket) => void;
+  onPartySync?: (pkt: S2CPartySyncPacket) => void;
   onPong?: (pkt: S2CPongPacket) => void;
   onClose?: (code: number) => void;
   onStatusLog?: (msg: string) => void;

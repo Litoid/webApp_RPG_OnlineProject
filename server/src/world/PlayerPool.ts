@@ -20,6 +20,7 @@ import {
   computeFacingDirection,
   isSafeTileOnMap,
   isTickReached,
+  packPlayerAppearance,
   type EntityRecord,
   type InventoryEntry,
   type SessionStateCode,
@@ -282,33 +283,22 @@ export class PlayerPool {
     markPersistenceDirty: (slot: number) => void,
     onVitalsChanged?: (slot: number) => void,
     onEnteredSafeZone?: (slot: number) => void,
+    isBlockedTile?: (mapId: number, tx: number, ty: number) => boolean,
   ): void {
     for (let i = 0; i < this.capacity; i++) {
-      if ((this.active[i] ?? 0) === 0 || (this.state[i] ?? 0) !== SESSION_STATE.ACTIVE) {
-        continue;
-      }
-      if ((this.dead[i] ?? 0) === 1) {
-        continue;
-      }
-
+      if ((this.active[i] ?? 0) === 0 || (this.state[i] ?? 0) !== SESSION_STATE.ACTIVE || (this.dead[i] ?? 0) === 1) continue;
       const animUntil = this.animUntilTick[i] ?? 0;
-      if (
-        animUntil > 0 &&
-        (this.castCompleteTick[i] ?? 0) === 0 &&
-        isTickReached(currentTick, animUntil)
-      ) {
+      if (animUntil > 0 && (this.castCompleteTick[i] ?? 0) === 0 && isTickReached(currentTick, animUntil)) {
         this.animUntilTick[i] = 0;
         if ((this.animState[i] ?? 0) !== ENTITY_ANIM_STATE.WALK) {
           this.animState[i] = ENTITY_ANIM_STATE.IDLE;
           this.dirtyMask[i] = 1;
         }
       }
-
       const cx = this.tx[i] ?? TOWN_SPAWN_TX;
       const cy = this.ty[i] ?? TOWN_SPAWN_TY;
       const gx = this.targetTx[i] ?? cx;
       const gy = this.targetTy[i] ?? cy;
-
       if (cx !== gx || cy !== gy) {
         const cd = this.moveCooldown[i] ?? 0;
         if (cd > 0) {
@@ -320,6 +310,13 @@ export class PlayerPool {
           const dy = gy > cy ? 1 : gy < cy ? -1 : 0;
           const nx = cx + dx;
           const ny = cy + dy;
+          if (isBlockedTile !== undefined && isBlockedTile(mapId, nx, ny)) {
+            this.targetTx[i] = cx;
+            this.targetTy[i] = cy;
+            this.animState[i] = ENTITY_ANIM_STATE.IDLE;
+            this.dirtyMask[i] = 1;
+            continue;
+          }
           this.tx[i] = nx;
           this.ty[i] = ny;
           this.facing[i] = computeFacingDirection(dx, dy);
@@ -336,12 +333,7 @@ export class PlayerPool {
         this.dirtyMask[i] = 1;
       }
     }
-
-    if (onVitalsChanged !== undefined) {
-      this.stepVitalsRegen(currentTick, onVitalsChanged);
-    } else {
-      this.stepVitalsRegen(currentTick, () => {});
-    }
+    this.stepVitalsRegen(currentTick, onVitalsChanged ?? (() => {}));
   }
 
   addInventoryItem(slotIndex: number, itemId: number, qty: number, rarity: number = 0): number {
@@ -377,7 +369,12 @@ export class PlayerPool {
     }
     out.entityId = this.entityId[slotIndex] ?? 0;
     out.kind = ENTITY_KIND.PLAYER;
-    out.archetypeOrItemId = 1;
+    out.archetypeOrItemId = packPlayerAppearance(
+      this.prog.charClass[slotIndex] ?? 0,
+      this.prog.hairStyle[slotIndex] ?? 0,
+      this.prog.hairColor[slotIndex] ?? 0,
+      this.prog.outfitPalette[slotIndex] ?? 0,
+    );
     out.tx = px;
     out.ty = py;
     out.facingAndFlags = flags;

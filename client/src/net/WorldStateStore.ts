@@ -3,9 +3,10 @@ import {
   BASE_PLAYER_MAX_HP, BASE_PLAYER_MAX_SP, COMBAT_EVENT_FLAG_BITS, DEFAULT_HOTBAR_SPELLS,
   EQUIP_SLOT_COUNT, HOTBAR_SLOT_COUNT, MAX_INVENTORY_SLOTS, TICK_MS, TOWN_SPAWN_TX, TOWN_SPAWN_TY,
   expForNextLevel, unpackBagItemRarity, unpackInventoryItemId, unpackInventoryQty,
-  type EntityRecord, type InventoryEntry, type PlayerBaseStats, type S2CChatEmotePacket,
-  type S2CMapChangePacket, type S2CProgressionSyncPacket, type S2CTelegraphPacket,
-  type S2CVitalsSyncPacket,
+  type EntityRecord, type InventoryEntry, type PartyMemberEntry, type PlayerBaseStats,
+  type S2CCharacterProfilePacket, type S2CChatEmotePacket, type S2CDungeonStatePacket,
+  type S2CMapChangePacket, type S2CPartySyncPacket, type S2CProgressionSyncPacket,
+  type S2CTelegraphPacket, type S2CVitalsSyncPacket,
 } from '@rpg/shared';
 
 export const MAX_CLIENT_ENTITIES = 600;
@@ -15,22 +16,19 @@ export interface ClientEntity {
   tx: number; ty: number; renderX: number; renderY: number; facingAndFlags: number;
   animState: number; hpOrQty: number; maxHpOrLockTicks: number; hitFlashUntilMs: number;
 }
-
 export interface ActiveTelegraph {
   shape: number; color: number; srcTx: number; srcTy: number; dstTx: number; dstTy: number;
   radius: number; startMs: number; endMs: number; casterId: number;
 }
-
 export interface SocialBubbleState {
   name: string; text: string; textUntilMs: number; emoteId: number; emoteUntilMs: number;
 }
-
 export interface BagSlotView { itemId: number; qty: number; rarity: number; }
 
 // ===== WORLD STATE STORE =====
 export class WorldStateStore {
   readonly entities: ClientEntity[];
-  readonly skillReadyAtTicks = new Uint32Array(13);
+  readonly skillReadyAtTicks = new Uint32Array(16);
   readonly inventoryQtys = new Uint16Array(MAX_INVENTORY_SLOTS + 24);
   readonly inventoryIds = new Uint16Array(MAX_INVENTORY_SLOTS);
   readonly inventorySlotQtys = new Uint16Array(MAX_INVENTORY_SLOTS);
@@ -41,7 +39,7 @@ export class WorldStateStore {
     DEFAULT_HOTBAR_SPELLS[0], DEFAULT_HOTBAR_SPELLS[1],
     DEFAULT_HOTBAR_SPELLS[2], DEFAULT_HOTBAR_SPELLS[3],
   ]);
-  readonly spellLevels = new Uint8Array([0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0]);
+  readonly spellLevels = new Uint8Array([0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0]);
   readonly telegraphs: ActiveTelegraph[] = [];
   readonly socialBubbles: Map<number, SocialBubbleState> = new Map();
   readonly openedChests: Set<number> = new Set();
@@ -85,6 +83,24 @@ export class WorldStateStore {
   selectedTargetId = 0;
   freezeMode = false;
 
+  // Phase 4: Character profile, Void Vault dungeon, and Party state
+  charCreated = true;
+  charClass = 1;
+  hairStyle = 0;
+  hairColor = 0;
+  outfitPalette = 0;
+  charName = '';
+  difficulty = 0;
+  unlockedDoorsMask = 0;
+  room0Remaining = 0;
+  room1Remaining = 0;
+  room2Remaining = 0;
+  eliteAlive = 0;
+  partyId = 0;
+  partyLeaderId = 0;
+  pendingInvitePartyId = 0;
+  partyMembers: PartyMemberEntry[] = [];
+
   constructor() {
     this.entities = Array.from({ length: MAX_CLIENT_ENTITIES }, () => ({
       active: false, entityId: 0, kind: 0, archetypeOrItemId: 0,
@@ -101,12 +117,50 @@ export class WorldStateStore {
       const slot = this.entities[i];
       if (slot && slot.active) {
         this.idToSlot[slot.entityId] = -1;
-        slot.active = false;
-        slot.entityId = 0;
-        slot.hitFlashUntilMs = 0;
+        slot.active = false; slot.entityId = 0; slot.hitFlashUntilMs = 0;
       }
     }
     this.activeCount = 0;
+  }
+
+  // ===== PHASE 4 STATE MUTATORS =====
+  applyCharacterProfile(pkt: S2CCharacterProfilePacket): void {
+    this.charCreated = pkt.created !== 0;
+    this.charClass = pkt.classId > 0 ? pkt.classId : 1;
+    this.hairStyle = pkt.hairStyle & 0x03;
+    this.hairColor = Math.max(0, Math.min(5, pkt.hairColor | 0));
+    this.outfitPalette = pkt.outfitPalette & 0x03;
+    this.difficulty = Math.max(0, Math.min(2, pkt.difficulty | 0));
+    if (pkt.name && pkt.name.length > 0) this.charName = pkt.name;
+  }
+
+  applyDungeonState(pkt: S2CDungeonStatePacket): void {
+    this.difficulty = Math.max(0, Math.min(2, pkt.difficulty | 0));
+    this.unlockedDoorsMask = pkt.unlockedDoorMask & 0xff;
+    if (pkt.roomIndex === 0) this.room0Remaining = pkt.enemiesRemaining;
+    else if (pkt.roomIndex === 1) this.room1Remaining = pkt.enemiesRemaining;
+    else if (pkt.roomIndex === 2) this.room2Remaining = pkt.enemiesRemaining;
+    this.eliteAlive = (pkt.flags & 0x01) !== 0 ? 1 : 0;
+  }
+
+  applyPartySync(pkt: S2CPartySyncPacket): void {
+    const inParty = pkt.members.length > 0 && pkt.partyId > 0;
+    if (inParty) {
+      this.partyId = pkt.partyId >>> 0;
+      this.partyLeaderId = pkt.leaderEntityId >>> 0;
+      this.pendingInvitePartyId = 0;
+      this.partyMembers = pkt.members.slice(0, 4);
+    } else if (pkt.partyId > 0 && pkt.members.length === 0) {
+      this.pendingInvitePartyId = pkt.partyId >>> 0;
+      this.partyId = 0;
+      this.partyLeaderId = 0;
+      this.partyMembers = [];
+    } else {
+      this.partyId = 0;
+      this.partyLeaderId = 0;
+      this.pendingInvitePartyId = 0;
+      this.partyMembers = [];
+    }
   }
 
   // ===== SNAPSHOTS & VITALS =====
@@ -114,19 +168,12 @@ export class WorldStateStore {
     selfId: number, tick: number, tx: number, ty: number,
     hp: number, maxHp: number, sp: number, maxSp: number, graceTicks: number,
   ): void {
-    this.selfId = selfId;
-    this.lastServerTick = tick >>> 0;
-    this.selfTx = tx;
-    this.selfTy = ty;
-    this.selfHp = hp;
-    this.selfMaxHp = maxHp;
-    this.selfSp = sp;
-    this.selfMaxSp = maxSp;
+    this.selfId = selfId; this.lastServerTick = tick >>> 0;
+    this.selfTx = tx; this.selfTy = ty;
+    this.selfHp = hp; this.selfMaxHp = maxHp; this.selfSp = sp; this.selfMaxSp = maxSp;
     this.graceUntilTick = (tick + graceTicks) >>> 0;
-    if (hp > 0) {
-      this.playerDead = false;
-      this.deathAtMs = 0;
-    } else if (!this.playerDead) {
+    if (hp > 0) { this.playerDead = false; this.deathAtMs = 0; }
+    else if (!this.playerDead) {
       this.playerDead = true;
       this.deathAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     }
@@ -145,10 +192,7 @@ export class WorldStateStore {
     }
     this.selfExp = pkt.exp >>> 0;
     if (this.selfNextExp <= 0) this.selfNextExp = expForNextLevel(this.selfLevel);
-    if (pkt.hp > 0 && this.playerDead) {
-      this.playerDead = false;
-      this.deathAtMs = 0;
-    }
+    if (pkt.hp > 0 && this.playerDead) { this.playerDead = false; this.deathAtMs = 0; }
   }
 
   applyProgressionSync(pkt: S2CProgressionSyncPacket): void {
@@ -185,13 +229,9 @@ export class WorldStateStore {
 
   applyMapChange(pkt: S2CMapChangePacket): void {
     this.currentMapId = pkt.mapId & 0xff;
-    this.selfTx = pkt.tx;
-    this.selfTy = pkt.ty;
-    this.telegraphs.length = 0;
-    this.openedChests.clear();
-    this.aimTx = -1;
-    this.aimTy = -1;
-    this.aimSpellId = 0;
+    this.selfTx = pkt.tx; this.selfTy = pkt.ty;
+    this.telegraphs.length = 0; this.openedChests.clear();
+    this.aimTx = -1; this.aimTy = -1; this.aimSpellId = 0;
     this.clearEntities();
   }
 
@@ -225,27 +265,17 @@ export class WorldStateStore {
     if (slotIdx < 0) {
       slotIdx = this.findFreeSlot();
       if (slotIdx < 0) return;
-      this.idToSlot[id] = slotIdx;
-      this.activeCount += 1;
-      snapImmediate = true;
+      this.idToSlot[id] = slotIdx; this.activeCount += 1; snapImmediate = true;
     }
     const ent = this.entities[slotIdx];
     if (!ent) return;
-    ent.active = true;
-    ent.entityId = id;
-    ent.kind = rec.kind;
-    ent.archetypeOrItemId = rec.archetypeOrItemId;
-    ent.tx = rec.tx;
-    ent.ty = rec.ty;
+    ent.active = true; ent.entityId = id; ent.kind = rec.kind;
+    ent.archetypeOrItemId = rec.archetypeOrItemId; ent.tx = rec.tx; ent.ty = rec.ty;
     if (snapImmediate) { ent.renderX = rec.tx; ent.renderY = rec.ty; }
-    ent.facingAndFlags = rec.facingAndFlags;
-    ent.animState = rec.animState;
-    ent.hpOrQty = rec.hpOrQty;
-    ent.maxHpOrLockTicks = rec.maxHpOrLockTicks;
+    ent.facingAndFlags = rec.facingAndFlags; ent.animState = rec.animState;
+    ent.hpOrQty = rec.hpOrQty; ent.maxHpOrLockTicks = rec.maxHpOrLockTicks;
     if (id === this.selfId) {
-      this.selfTx = rec.tx;
-      this.selfTy = rec.ty;
-      this.selfHp = rec.hpOrQty;
+      this.selfTx = rec.tx; this.selfTy = rec.ty; this.selfHp = rec.hpOrQty;
       if (rec.maxHpOrLockTicks > 0) this.selfMaxHp = rec.maxHpOrLockTicks;
     }
   }
@@ -256,8 +286,7 @@ export class WorldStateStore {
     if (slotIdx < 0) return;
     const ent = this.entities[slotIdx];
     if (ent) { ent.active = false; ent.entityId = 0; }
-    this.idToSlot[id] = -1;
-    this.activeCount = Math.max(0, this.activeCount - 1);
+    this.idToSlot[id] = -1; this.activeCount = Math.max(0, this.activeCount - 1);
   }
 
   getEntityById(entityId: number): ClientEntity | undefined {
@@ -266,32 +295,21 @@ export class WorldStateStore {
     const ent = this.entities[slotIdx];
     return ent && ent.active ? ent : undefined;
   }
-
   hasEntity(entityId: number): boolean { return this.getEntityById(entityId) !== undefined; }
-
   setSkillReadyAt(slotId: number, readyAtTick: number): void {
-    if (slotId >= 0 && slotId < this.skillReadyAtTicks.length) {
-      this.skillReadyAtTicks[slotId] = readyAtTick >>> 0;
-    }
+    if (slotId >= 0 && slotId < this.skillReadyAtTicks.length) this.skillReadyAtTicks[slotId] = readyAtTick >>> 0;
   }
 
   // ===== COMBAT, TELEGRAPHS & SOCIAL =====
   applyCombatEvent(dstId: number, hpDelta: number, newHp: number, nowMs: number, flags = 0): void {
     const ent = this.getEntityById(dstId);
-    if (ent) {
-      ent.hpOrQty = newHp;
-      if (hpDelta < 0) ent.hitFlashUntilMs = nowMs + 160;
-    }
+    if (ent) { ent.hpOrQty = newHp; if (hpDelta < 0) ent.hitFlashUntilMs = nowMs + 160; }
     if (dstId === this.selfId) {
       this.selfHp = newHp;
       if (hpDelta < 0) this.lastHitAtMs = nowMs;
       if ((flags & COMBAT_EVENT_FLAG_BITS.LEVEL_UP) !== 0) this.lastLevelUpAtMs = nowMs;
-      if ((flags & COMBAT_EVENT_FLAG_BITS.PLAYER_DIED) !== 0) {
-        this.playerDead = true; this.selfHp = 0; this.deathAtMs = nowMs;
-      }
-      if ((flags & COMBAT_EVENT_FLAG_BITS.RESPAWNED_TOWN) !== 0) {
-        this.playerDead = false; this.deathAtMs = 0;
-      }
+      if ((flags & COMBAT_EVENT_FLAG_BITS.PLAYER_DIED) !== 0) { this.playerDead = true; this.selfHp = 0; this.deathAtMs = nowMs; }
+      if ((flags & COMBAT_EVENT_FLAG_BITS.RESPAWNED_TOWN) !== 0) { this.playerDead = false; this.deathAtMs = 0; }
     }
   }
 
@@ -304,7 +322,6 @@ export class WorldStateStore {
       startMs: nowMs, endMs: nowMs + durMs, casterId: pkt.casterId,
     });
   }
-
   pruneTelegraphs(nowMs: number): void {
     let write = 0;
     for (let i = 0; i < this.telegraphs.length; i++) {
@@ -313,24 +330,18 @@ export class WorldStateStore {
     }
     this.telegraphs.length = write;
   }
-
   applyChatEmote(pkt: S2CChatEmotePacket, nowMs: number): void {
-    const next = this.socialBubbles.get(pkt.entityId) ?? {
-      name: '', text: '', textUntilMs: 0, emoteId: 0, emoteUntilMs: 0,
-    };
+    const next = this.socialBubbles.get(pkt.entityId) ?? { name: '', text: '', textUntilMs: 0, emoteId: 0, emoteUntilMs: 0 };
     if (pkt.text && pkt.text.length > 0) { next.text = pkt.text; next.textUntilMs = nowMs + 4200; }
     if (pkt.emoteId > 0) { next.emoteId = pkt.emoteId; next.emoteUntilMs = nowMs + 2800; }
     this.socialBubbles.set(pkt.entityId, next);
   }
-
   markChestOpened(chestEntityId: number): void { this.openedChests.add(chestEntityId); }
 
-  // ===== INVENTORY =====
+  // ===== INVENTORY & INTERPOLATION =====
   applyInventorySync(entries: readonly InventoryEntry[]): void {
-    this.inventoryQtys.fill(0);
-    this.inventoryIds.fill(0);
-    this.inventorySlotQtys.fill(0);
-    this.inventoryRarities.fill(0);
+    this.inventoryQtys.fill(0); this.inventoryIds.fill(0);
+    this.inventorySlotQtys.fill(0); this.inventoryRarities.fill(0);
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       if (!entry) continue;
@@ -348,42 +359,29 @@ export class WorldStateStore {
       }
     }
   }
-
   getItemQty(itemId: number): number {
     return itemId < 0 || itemId >= this.inventoryQtys.length ? 0 : (this.inventoryQtys[itemId] ?? 0);
   }
-
   getBagItemAt(slot: number): BagSlotView {
     if (slot < 0 || slot >= MAX_INVENTORY_SLOTS) return { itemId: 0, qty: 0, rarity: 0 };
-    return {
-      itemId: this.inventoryIds[slot] ?? 0,
-      qty: this.inventorySlotQtys[slot] ?? 0,
-      rarity: this.inventoryRarities[slot] ?? 0,
-    };
+    return { itemId: this.inventoryIds[slot] ?? 0, qty: this.inventorySlotQtys[slot] ?? 0, rarity: this.inventoryRarities[slot] ?? 0 };
   }
-
   findBagSlotByItemId(itemId: number): number {
     for (let i = 0; i < MAX_INVENTORY_SLOTS; i++) {
       if ((this.inventoryIds[i] ?? 0) === itemId && (this.inventorySlotQtys[i] ?? 0) > 0) return i;
     }
     return -1;
   }
-
   stepInterpolation(dtSec: number): void {
     const lerp = Math.min(1, dtSec * 14);
     for (let i = 0; i < MAX_CLIENT_ENTITIES; i++) {
       const ent = this.entities[i];
       if (!ent || !ent.active) continue;
-      const dx = ent.tx - ent.renderX;
-      const dy = ent.ty - ent.renderY;
-      if (Math.abs(dx) + Math.abs(dy) > 8) {
-        ent.renderX = ent.tx; ent.renderY = ent.ty;
-      } else {
-        ent.renderX += dx * lerp; ent.renderY += dy * lerp;
-      }
+      const dx = ent.tx - ent.renderX; const dy = ent.ty - ent.renderY;
+      if (Math.abs(dx) + Math.abs(dy) > 8) { ent.renderX = ent.tx; ent.renderY = ent.ty; }
+      else { ent.renderX += dx * lerp; ent.renderY += dy * lerp; }
     }
   }
-
   private findFreeSlot(): number {
     for (let i = 0; i < MAX_CLIENT_ENTITIES; i++) {
       if (this.entities[i] && !this.entities[i]!.active) return i;

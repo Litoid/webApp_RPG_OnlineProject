@@ -266,6 +266,9 @@ export class WorldZoneManager {
           cb.markDirty(slot);
           return true;
         }
+        if (n.npcKind === NPC_KIND.STYLIST) {
+          return true;
+        }
       }
     }
     return false;

@@ -15,7 +15,7 @@ import { stripTypeScriptTypes } from 'node:module';
 
 // ===== BUILD CONFIGURATION =====
 const WORKSPACE_NAMES = ['shared', 'ghost', 'server', 'client'];
-const CLIENT_ASSET_VERSION = 'p3v2';
+const CLIENT_ASSET_VERSION = 'p4v1';
 
 // ===== FILE COLLECTION & REWRITING =====
 function collectFilesByExt(dir, ext, out) {
@@ -65,7 +65,7 @@ function versionClientDistImports(distDir, version) {
   const themeCss = join(distDir, 'ui', 'RoTheme.css');
   if (existsSync(themeCss)) {
     const css = readFileSync(themeCss, 'utf8').replace(
-      /(@import\s+['"]\.\/SparkWindows\.css)(?:\?[^'"]*)?(['"])/g,
+      /(@import\s+['"]\.\/[A-Za-z0-9_-]+\.css)(?:\?[^'"]*)?(['"])/g,
       `$1?v=${version}$2`,
     );
     writeFileSync(themeCss, css, 'utf8');

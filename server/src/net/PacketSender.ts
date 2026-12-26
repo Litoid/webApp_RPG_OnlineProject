@@ -1,13 +1,16 @@
 // made by alienGraphs | server/src/net/PacketSender.ts
 import {
   SESSION_STATE,
+  encodeS2CCharacterProfile,
   encodeS2CChatEmote,
   encodeS2CChestOpen,
   encodeS2CCombatEvent,
+  encodeS2CDungeonState,
   encodeS2CGhostParkAck,
   encodeS2CGhostParkDeferred,
   encodeS2CInventorySync,
   encodeS2CMapChange,
+  encodeS2CPartySync,
   encodeS2CPong,
   encodeS2CProgressionSync,
   encodeS2CRenewAck,
@@ -15,6 +18,8 @@ import {
   encodeS2CTelegraph,
   encodeS2CVitalsSync,
   encodeS2CWelcome,
+  type S2CDungeonStatePacket,
+  type S2CPartySyncPacket,
   type S2CWelcomePacket,
 } from '@rpg/shared';
 import type { PlayerPool } from '../world/PlayerPool.js';
@@ -191,6 +196,34 @@ export class PacketSender {
 
   broadcastChestOpen(mapId: number, chestEntityId: number, itemId: number, rarity: number, qty: number): void {
     this.broadcastToMap(mapId, encodeS2CChestOpen(chestEntityId, itemId, rarity, qty));
+  }
+
+  sendCharacterProfile(slotIndex: number): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    sock.sendBinary(encodeS2CCharacterProfile(this.players.prog.buildProfilePacket(slotIndex)));
+  }
+
+  sendDungeonState(slotIndex: number, pkt: S2CDungeonStatePacket): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    sock.sendBinary(encodeS2CDungeonState(pkt));
+  }
+
+  broadcastDungeonState(pkt: S2CDungeonStatePacket): void {
+    const bytes = encodeS2CDungeonState(pkt);
+    for (let slot = 0; slot < this.players.capacity; slot++) {
+      if ((this.players.active[slot] ?? 0) === 1 && (this.players.state[slot] ?? 0) === SESSION_STATE.ACTIVE) {
+        const sock = this.sessions.getSocketBySlot(slot);
+        if (sock !== null && sock.isOpen()) sock.sendBinary(bytes);
+      }
+    }
+  }
+
+  sendPartySync(slotIndex: number, pkt: S2CPartySyncPacket): void {
+    const sock = this.sessions.getSocketBySlot(slotIndex);
+    if (sock === null || !sock.isOpen()) return;
+    sock.sendBinary(encodeS2CPartySync(pkt));
   }
 
   private broadcastToMap(mapId: number, packet: Uint8Array): void {

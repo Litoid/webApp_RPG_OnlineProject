@@ -8,15 +8,22 @@ import {
   decodeC2SAllocStats,
   decodeC2SBasicAttack,
   decodeC2SChatEmote,
+  decodeC2SCreateCharacter,
   decodeC2SInteract,
+  decodeC2SPartyOp,
+  decodeC2SSetDifficulty,
   decodeC2SSpellbookOp,
   decodeC2SUseItem,
   decodeC2SWarpDash,
+  getVaultRoomForTile,
   isTickReached,
 } from '@rpg/shared';
 import type { FirestoreWriteCoalescer } from '../persistence/FirestoreWriteCoalescer.js';
 import type { CombatCallbacks, CombatSystem } from '../world/CombatSystem.js';
 import type { DropPool } from '../world/DropPool.js';
+import type { DungeonController } from '../world/DungeonController.js';
+import type { MonsterPool } from '../world/MonsterPool.js';
+import type { PartyManager } from '../world/PartyManager.js';
 import type { PlayerPool } from '../world/PlayerPool.js';
 import { CHAT_COOLDOWN_TICKS, WARP_DASH_COOLDOWN_TICKS } from '../world/PlayerProgression.js';
 import type { WorldZoneManager } from '../world/WorldZoneManager.js';
@@ -25,6 +32,7 @@ import type { SnapshotBroadcaster } from './SnapshotBroadcaster.js';
 
 export class WsActionHandler {
   private readonly players: PlayerPool;
+  private readonly monsters: MonsterPool;
   private readonly drops: DropPool;
   private readonly zones: WorldZoneManager;
   private readonly combat: CombatSystem;
@@ -32,9 +40,12 @@ export class WsActionHandler {
   private readonly sender: PacketSender;
   private readonly snapshots: SnapshotBroadcaster;
   private readonly persistence: FirestoreWriteCoalescer;
+  private readonly dungeon: DungeonController;
+  private readonly parties: PartyManager;
 
   constructor(
     players: PlayerPool,
+    monsters: MonsterPool,
     drops: DropPool,
     zones: WorldZoneManager,
     combat: CombatSystem,
@@ -42,8 +53,11 @@ export class WsActionHandler {
     sender: PacketSender,
     snapshots: SnapshotBroadcaster,
     persistence: FirestoreWriteCoalescer,
+    dungeon: DungeonController,
+    parties: PartyManager,
   ) {
     this.players = players;
+    this.monsters = monsters;
     this.drops = drops;
     this.zones = zones;
     this.combat = combat;
@@ -51,9 +65,46 @@ export class WsActionHandler {
     this.sender = sender;
     this.snapshots = snapshots;
     this.persistence = persistence;
+    this.dungeon = dungeon;
+    this.parties = parties;
   }
 
   handleOpcode(opcode: number, slotIndex: number, data: Uint8Array, currentTick: number): boolean {
+    if (opcode === C2S_OP.CREATE_CHARACTER) {
+      const pkt = decodeC2SCreateCharacter(data);
+      if (pkt !== null) {
+        this.players.prog.applyProfile(slotIndex, pkt.classId, pkt.hairStyle, pkt.hairColor, pkt.outfitPalette, pkt.name);
+        this.persistence.markDirty(slotIndex);
+        this.sender.sendCharacterProfile(slotIndex);
+        this.sender.sendProgressionSync(slotIndex, currentTick);
+        this.sender.sendVitalsSyncForSlot(slotIndex);
+        this.sender.sendInventorySync(slotIndex);
+      }
+      return true;
+    }
+    if (opcode === C2S_OP.SET_DIFFICULTY) {
+      const pkt = decodeC2SSetDifficulty(data);
+      if (pkt !== null) {
+        this.dungeon.applyDifficulty(pkt.difficulty, this.monsters, true);
+        this.players.prog.difficulty[slotIndex] = this.dungeon.getDifficulty();
+        this.persistence.markDirty(slotIndex);
+        const room = getVaultRoomForTile(this.players.tx[slotIndex] ?? 64, this.players.ty[slotIndex] ?? 108);
+        this.sender.broadcastDungeonState(this.dungeon.buildPacket(MAP_ID.VOID_VAULT, room));
+        this.sender.sendCharacterProfile(slotIndex);
+      }
+      return true;
+    }
+    if (opcode === C2S_OP.PARTY_OP) {
+      const pkt = decodeC2SPartyOp(data);
+      if (pkt !== null) {
+        const affected = this.parties.handleOp(pkt.subOp, slotIndex, pkt.targetEntityId, this.players);
+        for (let i = 0; i < affected.length; i++) {
+          const s = affected[i]!;
+          this.sender.sendPartySync(s, this.parties.buildSyncPacket(s, this.players));
+        }
+      }
+      return true;
+    }
     if (opcode === C2S_OP.BASIC_ATTACK) {
       const pkt = decodeC2SBasicAttack(data);
       if (pkt !== null) {
@@ -66,16 +117,7 @@ export class WsActionHandler {
       const pkt = decodeC2SUseItem(data);
       if (pkt !== null) {
         const res = this.players.prog.useOrEquipItem(slotIndex, pkt.invSlot, pkt.action, currentTick, (itemId, qty, rarity) => {
-          this.drops.spawnDrop(
-            itemId,
-            qty,
-            this.players.tx[slotIndex] ?? 64,
-            this.players.ty[slotIndex] ?? 64,
-            0,
-            currentTick,
-            this.players.prog.mapId[slotIndex] ?? MAP_ID.STARHAVEN_BASE,
-            rarity,
-          );
+          this.drops.spawnDrop(itemId, qty, this.players.tx[slotIndex] ?? 64, this.players.ty[slotIndex] ?? 64, 0, currentTick, this.players.prog.mapId[slotIndex] ?? MAP_ID.STARHAVEN_BASE, rarity);
         });
         if (res.ok) {
           this.persistence.markDirty(slotIndex);
@@ -117,9 +159,7 @@ export class WsActionHandler {
             const eid = this.players.entityId[slot] ?? 0;
             this.sender.broadcastCombatEvent(eid, eid, 0, hpDelta, newHp, 0);
           },
-          onChestOpen: (chestId, itemId, rarity, qty) => {
-            this.sender.broadcastChestOpen(mapId, chestId, itemId, rarity, qty);
-          },
+          onChestOpen: (chestId, itemId, rarity, qty) => this.sender.broadcastChestOpen(mapId, chestId, itemId, rarity, qty),
           onProgressionChanged: (slot) => this.sender.sendProgressionSync(slot, currentTick),
           onVitalsChanged: (slot) => this.sender.sendVitalsSyncForSlot(slot),
           markDirty: (slot) => this.persistence.markDirty(slot),
@@ -155,6 +195,8 @@ export class WsActionHandler {
     this.snapshots.rebuildSpatialGrid(currentTick);
     this.snapshots.sendFullSnapshot(slot, currentTick);
     this.sender.sendProgressionSync(slot, currentTick);
+    const room = mapId === MAP_ID.VOID_VAULT ? getVaultRoomForTile(tx, ty) : 0;
+    this.sender.sendDungeonState(slot, this.dungeon.buildPacket(mapId, room));
   }
 
   private handleWarpDash(slot: number, targetTx: number, targetTy: number, currentTick: number): void {
@@ -167,9 +209,11 @@ export class WsActionHandler {
     const dy = targetTy - cy;
     const dist = Math.hypot(dx, dy);
     if (dist < 0.5) return;
+    const mapId = this.players.prog.mapId[slot] ?? MAP_ID.NEBULA_OUTPOST;
     const step = dist > 4 ? 4 / dist : 1;
     const nx = clampTile(Math.round(cx + dx * step));
     const ny = clampTile(Math.round(cy + dy * step));
+    if (this.dungeon.isBlocked(mapId, nx, ny)) return;
     this.players.tx[slot] = nx;
     this.players.ty[slot] = ny;
     this.players.targetTx[slot] = nx;

@@ -138,6 +138,39 @@ export {
   type QuestStageSpec,
 } from './constants/StatsMath.js';
 
+// ===== PHASE 4 CHARACTER & DUNGEON TABLES =====
+export {
+  CHAR_CLASS,
+  CLASS_SPECS,
+  HAIR_COLOR_COUNT,
+  HAIR_COLOR_SPECS,
+  HAIR_STYLE_COUNT,
+  HAIR_STYLE_NAMES,
+  OUTFIT_PALETTE_COUNT,
+  OUTFIT_PALETTE_SPECS,
+  getClassSpec,
+  packPlayerAppearance,
+  unpackPlayerAppearance,
+  type CharClassId,
+  type ClassSpec,
+  type HairColorSpec,
+  type OutfitPaletteSpec,
+  type UnpackedAppearance,
+} from './constants/CharacterTable.js';
+
+export {
+  DIFFICULTY_MODE,
+  DIFFICULTY_SPECS,
+  VAULT_DOOR_BIT,
+  getDifficultySpec,
+  getVaultRoomForTile,
+  isVaultBlockedTile,
+  isVaultDoorTile,
+  isVaultStaticWall,
+  type DifficultyMode,
+  type DifficultySpec,
+} from './constants/DungeonTable.js';
+
 // ===== MATH =====
 export {
   TILE_FLAGS,
@@ -172,8 +205,10 @@ export {
 export {
   C2S_OP,
   PACKET_SIZE,
+  PARTY_SUBOP,
   S2C_OP,
   type C2SOp,
+  type PartySubOp,
   type S2COp,
 } from './protocol/PacketIds.js';
 
@@ -277,16 +312,38 @@ export type {
   C2SAllocStatsPacket,
   C2SBasicAttackPacket,
   C2SChatEmotePacket,
+  C2SCreateCharacterPacket,
   C2SInteractPacket,
+  C2SPartyOpPacket,
+  C2SSetDifficultyPacket,
   C2SSpellbookOpPacket,
   C2SUseItemPacket,
   C2SWarpDashPacket,
+  PartyMemberEntry,
+  S2CCharacterProfilePacket,
   S2CChatEmotePacket,
   S2CChestOpenPacket,
+  S2CDungeonStatePacket,
   S2CMapChangePacket,
+  S2CPartySyncPacket,
   S2CProgressionSyncPacket,
   S2CTelegraphPacket,
 } from './protocol/PacketStructs.js';
+
+export {
+  decodeC2SCreateCharacter,
+  decodeC2SPartyOp,
+  decodeC2SSetDifficulty,
+  decodeS2CCharacterProfile,
+  decodeS2CDungeonState,
+  decodeS2CPartySync,
+  encodeC2SCreateCharacter,
+  encodeC2SPartyOp,
+  encodeC2SSetDifficulty,
+  encodeS2CCharacterProfile,
+  encodeS2CDungeonState,
+  encodeS2CPartySync,
+} from './protocol/Phase4Codecs.js';
 
 export {
   QUEUED_ACTION_KIND,

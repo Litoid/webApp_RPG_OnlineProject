@@ -1,13 +1,16 @@
 // made by alienGraphs | client/src/net/WsTransport.ts
 import {
   AUTH_FLAG_BITS, RECONNECT_JITTER_MAX_MS, RECONNECT_JITTER_MIN_MS, S2C_OP, WS_CLOSE_CODE, WS_SILENT_RENEW_MS,
-  decodeS2CChatEmote, decodeS2CChestOpen, decodeS2CCombatEvent, decodeS2CGhostParkAck,
-  decodeS2CGhostParkDeferred, decodeS2CInventorySync, decodeS2CMapChange, decodeS2CPong,
-  decodeS2CProgressionSync, decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta,
-  decodeS2CSnapshotFull, decodeS2CTelegraph, decodeS2CVitalsSync, decodeS2CWelcome,
-  encodeC2SAllocStats, encodeC2SAuth, encodeC2SBasicAttack, encodeC2SChatEmote, encodeC2SGhostPark,
-  encodeC2SInteract, encodeC2SMoveTarget, encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth,
-  encodeC2SRespawn, encodeC2SSpellbookOp, encodeC2SUseItem, encodeC2SUseSkill, encodeC2SWarpDash,
+  decodeS2CCharacterProfile, decodeS2CChatEmote, decodeS2CChestOpen, decodeS2CCombatEvent,
+  decodeS2CDungeonState, decodeS2CGhostParkAck, decodeS2CGhostParkDeferred, decodeS2CInventorySync,
+  decodeS2CMapChange, decodeS2CPartySync, decodeS2CPong, decodeS2CProgressionSync,
+  decodeS2CRenewAck, decodeS2CSkillResult, decodeS2CSnapshotDelta, decodeS2CSnapshotFull,
+  decodeS2CTelegraph, decodeS2CVitalsSync, decodeS2CWelcome,
+  encodeC2SAllocStats, encodeC2SAuth, encodeC2SBasicAttack, encodeC2SChatEmote,
+  encodeC2SCreateCharacter, encodeC2SGhostPark, encodeC2SInteract, encodeC2SMoveTarget,
+  encodeC2SPartyOp, encodeC2SPickupDrop, encodeC2SPing, encodeC2SRenewAuth,
+  encodeC2SRespawn, encodeC2SSetDifficulty, encodeC2SSpellbookOp, encodeC2SUseItem,
+  encodeC2SUseSkill, encodeC2SWarpDash,
   peekOpcode, type S2CRenewAckPacket,
 } from '@rpg/shared';
 import { NetTelemetryTracker, getMonoNowMs } from './NetTelemetryTracker.js';
@@ -140,6 +143,23 @@ export class WsTransport {
   sendWarpDash(tx: number, ty: number): void { this.sendRaw(encodeC2SWarpDash(tx, ty)); }
   sendChatEmote(emoteId: number, text: string): void { this.sendRaw(encodeC2SChatEmote(emoteId, text)); }
 
+  // ===== C2S SENDERS (PHASE 4) =====
+  sendCreateCharacter(
+    classId: number,
+    hairStyle: number,
+    hairColor: number,
+    outfitPalette: number,
+    name: string,
+  ): void {
+    this.sendRaw(encodeC2SCreateCharacter({ classId, hairStyle, hairColor, outfitPalette, name }));
+  }
+  sendSetDifficulty(difficulty: number): void {
+    this.sendRaw(encodeC2SSetDifficulty(difficulty));
+  }
+  sendPartyOp(subOp: number, targetEntityId: number): void {
+    this.sendRaw(encodeC2SPartyOp(subOp, targetEntityId));
+  }
+
   closeLocal(): void {
     this.manuallyClosed = true;
     this.connectingLock = false;
@@ -237,6 +257,9 @@ export class WsTransport {
       case S2C_OP.CHEST_OPEN: { const p = decodeS2CChestOpen(bytes); if (p) this.handlers.onChestOpen?.(p); break; }
       case S2C_OP.GHOST_PARK_DEFERRED: { const p = decodeS2CGhostParkDeferred(bytes); if (p) this.handlers.onGhostParkDeferred?.(p); break; }
       case S2C_OP.GHOST_PARK_ACK: { const p = decodeS2CGhostParkAck(bytes); if (p) { this.clearPingTimer(); this.handlers.onGhostParkAck?.(p); } break; }
+      case S2C_OP.CHARACTER_PROFILE: { const p = decodeS2CCharacterProfile(bytes); if (p) this.handlers.onCharacterProfile?.(p); break; }
+      case S2C_OP.DUNGEON_STATE: { const p = decodeS2CDungeonState(bytes); if (p) this.handlers.onDungeonState?.(p); break; }
+      case S2C_OP.PARTY_SYNC: { const p = decodeS2CPartySync(bytes); if (p) this.handlers.onPartySync?.(p); break; }
       case S2C_OP.PONG: { const p = decodeS2CPong(bytes); if (p) { this.telemetry.recordPong(p.clientTimeLowMs); this.handlers.onPong?.(p); } break; }
       default: break;
     }

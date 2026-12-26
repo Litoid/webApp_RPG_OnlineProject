@@ -1,9 +1,13 @@
 // made by alienGraphs | client/src/render/TwilightMaps.ts
 import {
   MAP_ID, SAFE_ZONE_MAX, SAFE_ZONE_MIN,
-  TOWN_SPAWN_TX, TOWN_SPAWN_TY, VOID_WEAVER_SANCTUM_TX, VOID_WEAVER_SANCTUM_TY,
+  TOWN_SPAWN_TX, TOWN_SPAWN_TY,
+  VAULT_DOOR_BIT,
+  VOID_WEAVER_SANCTUM_TX, VOID_WEAVER_SANCTUM_TY,
+  isVaultBlockedTile,
 } from '@rpg/shared';
 import type { IsoProjection, ScreenPoint, TileCoord } from './IsoProjection.js';
+import { drawVaultDoorBarrier } from './SceneDiorama.js';
 
 // ===== PROP COORDINATE TABLES =====
 const TOWN_HUTS: readonly TileCoord[] = [{ tx: 54, ty: 54 }, { tx: 74, ty: 54 }, { tx: 54, ty: 72 }, { tx: 74, ty: 72 }];
@@ -64,13 +68,8 @@ export function getTwilightTileColor(mapId: number, tx: number, ty: number): str
   return alt ? '#12262e' : '#0f2027';
 }
 
-export function isVaultWallTile(tx: number, ty: number): boolean {
-  if (tx < 26 || tx > 102 || ty < 12 || ty > 118) return true;
-  const doorNS = tx >= 60 && tx <= 68;
-  const doorEW = ty >= 60 && ty <= 68;
-  if ((ty === 82 || ty === 48) && !doorNS) return true;
-  if ((tx === 44 || tx === 84) && ty >= 48 && ty <= 82 && !doorEW) return true;
-  return false;
+export function isVaultWallTile(tx: number, ty: number, unlockedMask = 0): boolean {
+  return isVaultBlockedTile(tx, ty, unlockedMask);
 }
 
 // ===== ATMOSPHERE: SKY, LANTERN & VIGNETTE =====
@@ -147,9 +146,27 @@ function drawHut(ctx: CanvasRenderingContext2D, x: number, y: number, s: number,
   ctx.fillStyle = '#ffe5b0'; ctx.fillRect(x + hw * 0.1, y - hh * 0.6, s * 0.14, s * 0.14);
 }
 
+export function drawVaultEnergyDoors(
+  ctx: CanvasRenderingContext2D,
+  proj: IsoProjection,
+  pt: ScreenPoint,
+  nowMs: number,
+  unlockedDoorsMask: number,
+): void {
+  const southOpen = (unlockedDoorsMask & VAULT_DOOR_BIT.SOUTH_DOOR) !== 0;
+  const sanctumOpen = (unlockedDoorsMask & VAULT_DOOR_BIT.SANCTUM_DOOR) !== 0;
+  drawVaultDoorBarrier(ctx, proj, 82, southOpen, pt, nowMs);
+  drawVaultDoorBarrier(ctx, proj, 48, sanctumOpen, pt, nowMs);
+}
+
 // ===== MAP PROP RENDERER =====
 export function drawTwilightMapProps(
-  ctx: CanvasRenderingContext2D, proj: IsoProjection, mapId: number, pt: ScreenPoint, nowMs: number,
+  ctx: CanvasRenderingContext2D,
+  proj: IsoProjection,
+  mapId: number,
+  pt: ScreenPoint,
+  nowMs: number,
+  unlockedDoorsMask = 0,
 ): void {
   const s = proj.getTileScale();
   const flick = 0.8 + 0.2 * Math.sin(nowMs * 0.008);
@@ -183,6 +200,7 @@ export function drawTwilightMapProps(
         ctx.fillStyle = '#9955ff'; ctx.fillRect(p.x - 2, p.y - s * 0.95, 4, s * 0.5);
       }
     }
+    drawVaultEnergyDoors(ctx, proj, pt, nowMs, unlockedDoorsMask);
     for (const tc of VAULT_TORCHES) { const p = proj.worldToScreen(tc.tx, tc.ty, 0, pt); if (vis(p.x, p.y, 60)) drawLantern(ctx, p.x, p.y, s * 0.9, flick); }
     return;
   }

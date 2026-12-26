@@ -171,8 +171,8 @@
   .ro-minimap-win { width: 112px; }
   .ro-minimap-canvas { width: 102px; height: 102px; }
   .spark-hotbar { gap: 5px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); }
-  .spark-hb-slot { width: 44px; height: 44px; }
-  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 40px; height: 40px; }
+  .spark-hb-slot { width: 46px; height: 46px; }
+  .spark-hb-dash, .spark-hb-hp, .spark-hb-mp, .spark-hb-interact { width: 44px; height: 44px; }
   .spark-joystick { left: 10px; bottom: max(68px, calc(env(safe-area-inset-bottom) + 62px)); width: 82px; height: 82px; }
   .ro-log-win {
     left: 102px; right: 10px; width: auto; max-width: none;
